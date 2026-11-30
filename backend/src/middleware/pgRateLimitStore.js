@@ -8,7 +8,7 @@ class PgRateLimitStore {
         if (!prefix) throw new Error('PgRateLimitStore: prefix is required');
         this.pool = pool;
         this.prefix = prefix;
-        this.windowMs = 60 * 1000;
+        this.windowMs = 60 * 1000; // placeholder; init() always overwrites it
         // Counters live in the shared DB, so keys are visible to every instance.
         this.localKeys = false;
     }
@@ -37,14 +37,24 @@ class PgRateLimitStore {
     }
 
     async decrement(key) {
-        await this.pool.query(
-            'UPDATE rate_limit_hits SET hits = GREATEST(hits - 1, 0) WHERE key = $1 AND reset_at > NOW()',
-            [this._key(key)]
-        );
+        // express-rate-limit calls this from a fire-and-forget promise, so a
+        // rejection would be an unhandled rejection (process exit). Never reject.
+        try {
+            await this.pool.query(
+                'UPDATE rate_limit_hits SET hits = GREATEST(hits - 1, 0) WHERE key = $1 AND reset_at > NOW()',
+                [this._key(key)]
+            );
+        } catch (err) {
+            console.error('[RateLimitStore] decrement failed:', err.message);
+        }
     }
 
     async resetKey(key) {
-        await this.pool.query('DELETE FROM rate_limit_hits WHERE key = $1', [this._key(key)]);
+        try {
+            await this.pool.query('DELETE FROM rate_limit_hits WHERE key = $1', [this._key(key)]);
+        } catch (err) {
+            console.error('[RateLimitStore] resetKey failed:', err.message);
+        }
     }
 }
 

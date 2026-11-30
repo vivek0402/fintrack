@@ -43,6 +43,17 @@ describe('PgRateLimitStore', () => {
         expect(pool.query.mock.calls[1][1]).toEqual(['ai:u']);
     });
 
+    test('decrement and resetKey resolve and log when the pool rejects', async () => {
+        const pool = { query: jest.fn().mockRejectedValue(new Error('boom')) };
+        const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const store = new PgRateLimitStore({ pool, prefix: 'p' });
+        await expect(store.decrement('k')).resolves.toBeUndefined();
+        await expect(store.resetKey('k')).resolves.toBeUndefined();
+        expect(errSpy).toHaveBeenCalledWith('[RateLimitStore] decrement failed:', 'boom');
+        expect(errSpy).toHaveBeenCalledWith('[RateLimitStore] resetKey failed:', 'boom');
+        errSpy.mockRestore();
+    });
+
     test('pruneRateLimitHits returns rowCount', async () => {
         const pool = { query: jest.fn().mockResolvedValue({ rowCount: 4 }) };
         await expect(pruneRateLimitHits(pool)).resolves.toBe(4);
@@ -57,6 +68,14 @@ describe('PgRateLimitStore with express-rate-limit', () => {
             query: jest.fn(async (sql, [key, windowMs]) => {
                 const now = Date.now();
                 const row = rows.get(key);
+                if (/^\s*UPDATE/i.test(sql)) {
+                    if (row && row.reset_at.getTime() > now) row.hits = Math.max(row.hits - 1, 0);
+                    return { rows: [] };
+                }
+                if (/^\s*DELETE/i.test(sql)) {
+                    rows.delete(key);
+                    return { rows: [] };
+                }
                 if (!row || row.reset_at.getTime() <= now) {
                     rows.set(key, { hits: 1, reset_at: new Date(now + windowMs) });
                 } else {
@@ -84,6 +103,35 @@ describe('PgRateLimitStore with express-rate-limit', () => {
         expect((await request(app).get('/')).status).toBe(200);
         expect((await request(app).get('/')).status).toBe(200);
         expect((await request(app).get('/')).status).toBe(429);
+    });
+
+    test('skipSuccessfulRequests: 200 responses do not consume the budget', async () => {
+        const app = makeApp(fakePool(), { skipSuccessfulRequests: true });
+        for (let i = 0; i < 3; i++) {
+            expect((await request(app).get('/')).status).toBe(200);
+        }
+    });
+
+    test('a rejecting decrement does not cause an unhandled rejection', async () => {
+        const inner = fakePool();
+        const pool = {
+            query: jest.fn((sql, params) => (/^\s*UPDATE/i.test(sql)
+                ? Promise.reject(new Error('pool timeout'))
+                : inner.query(sql, params))),
+        };
+        const spy = jest.fn();
+        const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        process.on('unhandledRejection', spy);
+        try {
+            const res = await request(makeApp(pool, { skipSuccessfulRequests: true })).get('/');
+            for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+            expect(res.status).toBe(200);
+            expect(spy).not.toHaveBeenCalled();
+            expect(errSpy).toHaveBeenCalledWith('[RateLimitStore] decrement failed:', 'pool timeout');
+        } finally {
+            process.removeListener('unhandledRejection', spy);
+            errSpy.mockRestore();
+        }
     });
 
     test('passOnStoreError lets requests through when the pool throws', async () => {

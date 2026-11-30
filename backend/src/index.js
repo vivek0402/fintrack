@@ -168,6 +168,8 @@ const apiLimiter = rateLimit({
     message: { error: 'Too many requests. Please try again later.' },
 });
 
+// Fail-open (passOnStoreError) is intentional: the real OTP brute-force bound is the
+// DB-backed 5-attempt cap per code in routes/auth.js; a DB outage fails the handler anyway.
 // Strict limiter for OTP verification (prevents brute-force of 6-digit codes)
 const otpVerifyLimiter = rateLimit({
     store: new PgRateLimitStore({ pool, prefix: 'otp' }),
@@ -181,7 +183,7 @@ const otpVerifyLimiter = rateLimit({
     skipSuccessfulRequests: true,
 });
 
-// Auth endpoint limiter (login, register, forgot-password)
+// Auth endpoint limiter (login, register, forgot-password); fail-open as noted above.
 const authLimiter = rateLimit({
     store: new PgRateLimitStore({ pool, prefix: 'auth' }),
     passOnStoreError: true,
