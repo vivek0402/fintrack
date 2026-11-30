@@ -170,11 +170,13 @@ const DUE_UNPOSTED_INSTALLMENTS_QUERY = `
 // is to post `amount` as a transaction on schedule, regardless of how it
 // was split.
 //
-// Each installment's transaction insert + posted_at/transaction_id update
-// run inside one BEGIN/COMMIT on a dedicated client (not two independent
-// pool.query calls) so they can never be observed apart -- if the update
-// failed after the insert succeeded, the installment would still look
-// unposted and get re-inserted as a duplicate transaction on the next run.
+// Each installment is processed inside one BEGIN/COMMIT on a dedicated
+// client. It first CLAIMS the row (UPDATE ... SET posted_at WHERE posted_at
+// IS NULL), then inserts the transaction, then links transaction_id. The
+// claim comes first so concurrent runs (several instances, or overlapping
+// crons) cannot double-post: a second run blocks on the row lock, and once
+// the first commits it sees posted_at set and claims 0 rows. If anything
+// fails the whole thing rolls back, un-claiming the installment.
 async function postDueEmiInstallments(pool, today = istDateStr()) {
     const due = await pool.query(DUE_UNPOSTED_INSTALLMENTS_QUERY, [today]);
 
@@ -183,6 +185,17 @@ async function postDueEmiInstallments(pool, today = istDateStr()) {
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+
+            const claim = await client.query(
+                `UPDATE credit_card_emi_installments SET posted_at = NOW() WHERE id = $1 AND posted_at IS NULL RETURNING id`,
+                [installment.id]
+            );
+            if (claim.rows.length === 0) {
+                // Another run already posted it -- not an error, not ours to count.
+                await client.query('ROLLBACK');
+                console.log(`[Cron] EMI installment ${installment.id} already claimed by another run, skipping`);
+                continue;
+            }
 
             const label = `EMI installment ${installment.installment_number}/${installment.tenure_months} — ${installment.emi_description}`;
             const txResult = await client.query(
@@ -194,7 +207,7 @@ async function postDueEmiInstallments(pool, today = istDateStr()) {
             const transactionId = txResult.rows[0].id;
 
             await client.query(
-                `UPDATE credit_card_emi_installments SET posted_at = NOW(), transaction_id = $1 WHERE id = $2`,
+                `UPDATE credit_card_emi_installments SET transaction_id = $1 WHERE id = $2`,
                 [transactionId, installment.id]
             );
 

@@ -17,7 +17,7 @@ function mockPool(rows) {
 // installment (mirroring the real per-row BEGIN/COMMIT client pool.connect()
 // usage in postDueEmiInstallments). `clientQueryImpl` lets individual tests
 // override a specific client's query behavior (e.g. to fail one row).
-function mockPoolForPosting(dueRows, { clientQueryImpl } = {}) {
+function mockPoolForPosting(dueRows, { clientQueryImpl, claimRows = [{ id: 'claimed' }] } = {}) {
     const clients = [];
     const pool = {
         query: jest.fn().mockResolvedValue({ rows: dueRows }),
@@ -31,6 +31,9 @@ function mockPoolForPosting(dueRows, { clientQueryImpl } = {}) {
                     }
                     if (typeof sql === 'string' && sql.trim().startsWith('INSERT INTO transactions')) {
                         return { rows: [{ id: `tx-${nextId++}` }] };
+                    }
+                    if (typeof sql === 'string' && sql.includes('SET posted_at = NOW()')) {
+                        return { rows: claimRows };
                     }
                     return { rows: [] };
                 }),
@@ -230,7 +233,7 @@ describe('postDueEmiInstallments', () => {
         const insertCall = clients[0].query.mock.calls.find(c => c[0].includes('INSERT INTO transactions'));
         expect(insertCall[1]).toEqual(['u1', 'cat-1', '1000.00', 'EMI installment 2/6 — iPhone 16', '2026-03-01', 7]);
 
-        const updateCall = clients[0].query.mock.calls.find(c => c[0].includes('UPDATE credit_card_emi_installments'));
+        const updateCall = clients[0].query.mock.calls.find(c => c[0].includes('SET transaction_id'));
         expect(updateCall[1]).toEqual(['tx-100', 'inst-1']);
 
         expect(clients[0].release).toHaveBeenCalled();
@@ -272,7 +275,7 @@ describe('postDueEmiInstallments', () => {
         // Failed row: rolled back, no update executed, client still released.
         const failedCalls = clients[0].query.mock.calls.map(c => c[0]);
         expect(failedCalls).toContain('ROLLBACK');
-        expect(failedCalls.some(sql => sql.includes('UPDATE credit_card_emi_installments'))).toBe(false);
+        expect(failedCalls.some(sql => sql.includes('SET transaction_id'))).toBe(false);
         expect(clients[0].release).toHaveBeenCalled();
         // Second row still succeeded.
         const okCalls = clients[1].query.mock.calls.map(c => c[0]);
@@ -283,7 +286,7 @@ describe('postDueEmiInstallments', () => {
     test('rolls back and does not update the installment row if the UPDATE step itself fails after the INSERT succeeded', async () => {
         const { pool, clients } = mockPoolForPosting([dueRow()], {
             clientQueryImpl: (client, sql) => {
-                if (typeof sql === 'string' && sql.includes('UPDATE credit_card_emi_installments')) {
+                if (typeof sql === 'string' && sql.includes('SET transaction_id')) {
                     throw new Error('update failed');
                 }
             },
@@ -295,5 +298,32 @@ describe('postDueEmiInstallments', () => {
         const calls = clients[0].query.mock.calls.map(c => c[0]);
         expect(calls).toContain('ROLLBACK');
         expect(calls).not.toContain('COMMIT');
+    });
+
+    test('claims the installment first, then inserts the transaction, then links it', async () => {
+        const { pool, clients } = mockPoolForPosting([dueRow()]);
+        await postDueEmiInstallments(pool, '2026-03-01');
+        const sqls = clients[0].query.mock.calls.map(c => c[0]);
+        const claimIdx = sqls.findIndex(q => q.includes('SET posted_at = NOW()') && q.includes('posted_at IS NULL'));
+        const insertIdx = sqls.findIndex(q => q.includes('INSERT INTO transactions'));
+        const linkIdx = sqls.findIndex(q => q.includes('SET transaction_id'));
+        expect(sqls[0]).toBe('BEGIN');
+        expect(claimIdx).toBe(1);
+        expect(insertIdx).toBeGreaterThan(claimIdx);
+        expect(linkIdx).toBeGreaterThan(insertIdx);
+        expect(sqls[sqls.length - 1]).toBe('COMMIT');
+        expect(clients[0].query.mock.calls[claimIdx][1]).toEqual(['inst-1']);
+    });
+
+    test('an already-claimed installment inserts nothing, rolls back, and is not counted', async () => {
+        const { pool, clients } = mockPoolForPosting([dueRow()], { claimRows: [] });
+        const result = await postDueEmiInstallments(pool, '2026-03-01');
+        expect(result).toEqual({ processed: 0, due: 1 });
+        const sqls = clients[0].query.mock.calls.map(c => c[0]);
+        expect(sqls.some(q => q.includes('INSERT INTO transactions'))).toBe(false);
+        expect(sqls.some(q => q.includes('SET transaction_id'))).toBe(false);
+        expect(sqls).toContain('ROLLBACK');
+        expect(sqls).not.toContain('COMMIT');
+        expect(clients[0].release).toHaveBeenCalled();
     });
 });
