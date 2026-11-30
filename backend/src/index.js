@@ -149,7 +149,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // this is sized well above normal use and only bounds runaway clients.
 const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 2000,
+    max: 200000, // 100x headroom (2026-11-30); per-user keyed, only stops runaway clients
     keyGenerator: userOrIpKey('api'),
     standardHeaders: true,
     legacyHeaders: false,
@@ -187,7 +187,7 @@ const authLimiter = rateLimit({
 // from multiple tabs/devices, but still bounded against abuse.
 const refreshLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 60,
+    max: 6000,
     keyGenerator: ipKey,
     standardHeaders: true,
     legacyHeaders: false,
@@ -216,7 +216,7 @@ const aiLimiter = rateLimit({
 // user's typing can't eat another user's or the whole app's shared budget.
 const suggestLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 60,
+    max: 6000,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: userOrIpKey('suggest'),
@@ -228,7 +228,7 @@ const suggestLimiter = rateLimit({
 // per-user budget instead of sharing apiLimiter's IP-keyed one.
 const contextLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 60,
+    max: 6000,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: userOrIpKey('context'),

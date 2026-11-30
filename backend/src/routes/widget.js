@@ -12,7 +12,7 @@ const router = express.Router();
 // Both limiters run after auth, so they key on the user, not the IP.
 const tokenLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
-    max: 20,
+    max: 2000,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => `widget-token:${req.user.id}`,
@@ -23,7 +23,7 @@ const tokenLimiter = rateLimit({
 // 60 per 15 min is far above real use and still bounds a runaway client.
 const summaryLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 60,
+    max: 6000,
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => `widget-summary:${req.user.id}`,
