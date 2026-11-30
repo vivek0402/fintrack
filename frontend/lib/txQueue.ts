@@ -1,5 +1,6 @@
 import { getOfflineDB, idbDelete } from './offlineCache';
 import { transactionsAPI } from '@/lib/api';
+import { batchTransactionWrites } from '@/lib/queryClient';
 
 export type QueueOperation = 'create' | 'update' | 'delete';
 
@@ -42,6 +43,11 @@ export async function processQueue(): Promise<number> {
     const items = await getQueue();
     if (!items.length) return 0;
 
+    // One screen refetch after the whole queue, not one per replayed write.
+    return batchTransactionWrites(() => replayQueue(items));
+}
+
+async function replayQueue(items: QueuedTx[]): Promise<number> {
     let synced = 0;
     for (const item of items) {
         try {

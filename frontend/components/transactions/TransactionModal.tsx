@@ -9,6 +9,7 @@ import {
     upsertTransactionInCache, invalidateAfterTransactionWrite,
 } from '@/hooks/queries';
 import { addToQueue } from '@/lib/txQueue';
+import { batchTransactionWrites } from '@/lib/queryClient';
 import { Button } from '@/components/ui/Button';
 import { TextAction } from '@/components/ui/CardParts';
 import { type } from '@/lib/typography';
@@ -397,8 +398,11 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
             const transferTags = [...(form.tags.length > 0 ? form.tags : []), 'transfer'];
             const base = { amount, description: form.description, notes: form.notes || undefined, date: form.date, tags: transferTags };
             try {
-                const out = await transactionsAPI.create({ ...base, type: 'expense', account_id: form.account_id });
-                const into = await transactionsAPI.create({ ...base, type: 'income',  account_id: form.to_account_id });
+                // Two writes, one screen refetch (see batchTransactionWrites).
+                const [out, into] = await batchTransactionWrites(async () => [
+                    await transactionsAPI.create({ ...base, type: 'expense', account_id: form.account_id }),
+                    await transactionsAPI.create({ ...base, type: 'income',  account_id: form.to_account_id }),
+                ] as const);
                 for (const saved of [out.data?.transaction, into.data?.transaction]) {
                     if (saved) upsertTransactionInCache(queryClient, saved, categories);
                 }

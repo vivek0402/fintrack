@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
-const { userOrIpKey } = require('./middleware/rateLimitKey');
+const { userOrIpKey, ipKey, rejectExpiredToken } = require('./middleware/rateLimitKey');
 const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path');
@@ -82,6 +82,9 @@ async function runMigrations() {
     }
 }
 runMigrations().catch(err => console.error('[Migrations] Fatal:', err.message));
+// Render's load balancer is the one hop Express trusts. That is not enough to
+// see the client behind Cloudflare, so the rate limiters key on clientIp()
+// (CF-Connecting-IP) instead of req.ip -- see middleware/rateLimitKey.js.
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
@@ -163,6 +166,7 @@ const apiLimiter = rateLimit({
 const otpVerifyLimiter = rateLimit({
     windowMs: 10 * 60 * 1000, // 10 minutes
     max: 10,
+    keyGenerator: ipKey,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many verification attempts. Please wait 10 minutes.' },
@@ -173,6 +177,7 @@ const otpVerifyLimiter = rateLimit({
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 30,
+    keyGenerator: ipKey,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many auth requests. Please try again later.' },
@@ -183,6 +188,7 @@ const authLimiter = rateLimit({
 const refreshLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 60,
+    keyGenerator: ipKey,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many refresh requests. Please try again later.' },
@@ -228,6 +234,13 @@ const contextLimiter = rateLimit({
     keyGenerator: userOrIpKey('context'),
 });
 
+// Expired access tokens get their 401 before any limiter can answer 429, so the
+// client always gets the chance to refresh. Sign-in routes are left alone: a
+// stale token lingering in storage must never block logging in again.
+app.use('/api', (req, res, next) => {
+    if (req.path.startsWith('/auth/') && req.path !== '/auth/me') return next();
+    return rejectExpiredToken(req, res, next);
+});
 app.use('/api', apiLimiter);
 
 // ─── Root + Health check ──────────────────────────────────────────────────────

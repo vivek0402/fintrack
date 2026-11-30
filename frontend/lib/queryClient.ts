@@ -49,7 +49,42 @@ export function clearQueryCache(): void {
  *  pages keep showing their current data (no skeleton) until it lands; the
  *  rest refresh the next time their page opens. Also called from the API
  *  client after every transaction write, so writers that don't touch the
- *  cache themselves (SMS/bank import, offline queue sync) refresh too. */
+ *  cache themselves (SMS/bank import, offline queue sync) refresh too.
+ *
+ *  Each invalidation refetches every query on screen (~30 calls on the
+ *  dashboard), and one save used to trigger it twice (API client + the modal),
+ *  a transfer three times, a split or offline sync once per item -- enough to
+ *  hit the API rate limit. So calls are coalesced: everything requested within
+ *  a short window (or inside batchTransactionWrites) refetches once. */
+const COALESCE_MS = 50;
+const pendingInvalidation = new Set<QueryClient>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let batchDepth = 0;
+
+function flushInvalidations() {
+    flushTimer = null;
+    if (batchDepth > 0) return; // the outermost batch flushes when it ends
+    const clients = [...pendingInvalidation];
+    pendingInvalidation.clear();
+    for (const qc of clients) qc.invalidateQueries();
+}
+
 export function invalidateAfterTransactionWrite(qc: QueryClient = queryClient) {
-    qc.invalidateQueries();
+    pendingInvalidation.add(qc);
+    if (batchDepth > 0 || flushTimer) return;
+    flushTimer = setTimeout(flushInvalidations, COALESCE_MS);
+}
+
+/** Run several transaction writes (a transfer, a split, an offline-queue sync)
+ *  and refetch the screen once at the end instead of after every write. */
+export async function batchTransactionWrites<T>(fn: () => Promise<T>): Promise<T> {
+    batchDepth++;
+    try {
+        return await fn();
+    } finally {
+        batchDepth--;
+        if (batchDepth === 0 && pendingInvalidation.size > 0 && !flushTimer) {
+            flushTimer = setTimeout(flushInvalidations, 0);
+        }
+    }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { transactionsAPI } from '@/lib/api';
+import { batchTransactionWrites } from '@/lib/queryClient';
 import { CategoryField, CategoryPickerDialog } from '@/components/categories/CategoryPickerDialog';
 import { useCategories } from '@/hooks/useCategories';
 import { toast } from '@/store/toastStore';
@@ -79,7 +80,9 @@ export function BulkOpsPanel({
     };
     const closeTag = () => { setBulkTagOpen(false); setTagInput(''); };
 
-    const handleBulkCategorize = async (catId: string) => {
+    // Every bulk action below writes in a loop; batchTransactionWrites makes the
+    // screen refetch once at the end instead of after each write (rate limit).
+    const handleBulkCategorize = (catId: string) => batchTransactionWrites(async () => {
         const ids = Array.from(selectedIds);
         setBulkCatOpen(false);
         setProgress({ done: 0, total: ids.length });
@@ -100,9 +103,9 @@ export function BulkOpsPanel({
         if (failCount === 0) toast.success(`Categorized ${okCount} transaction${okCount !== 1 ? 's' : ''}`);
         else toast.error(`Updated ${okCount} of ${ids.length}. ${failCount} failed.`);
         onRefresh();
-    };
+    });
 
-    const handleBulkTag = async () => {
+    const handleBulkTag = () => batchTransactionWrites(async () => {
         const tag = tagInput.trim().replace(/^#/, '');
         if (!tag) return;
         setTagLoading(true);
@@ -126,7 +129,7 @@ export function BulkOpsPanel({
         setBulkTagOpen(false);
         setTagInput('');
         onRefresh();
-    };
+    });
 
     const handleBulkDelete = () => {
         const ids = Array.from(selectedIds);
@@ -144,7 +147,7 @@ export function BulkOpsPanel({
             onPendingDeleteChange(prev => { const s = new Set(prev); ids.forEach(id => s.delete(id)); return s; });
         });
 
-        setTimeout(async () => {
+        setTimeout(() => batchTransactionWrites(async () => {
             if (cancelled) return;
             try {
                 await Promise.all(ids.map(id => transactionsAPI.delete(id)));
@@ -156,7 +159,7 @@ export function BulkOpsPanel({
                 toast.error('Some deletions failed. Refreshing.');
                 onRefresh();
             }
-        }, 4200);
+        }), 4200);
     };
 
     const handleBulkExport = () => {
@@ -168,7 +171,7 @@ export function BulkOpsPanel({
     const split = splitSummary(splitLines, splitTotal);
     const splitValid = split.valid;
 
-    const handleSplit = async () => {
+    const handleSplit = () => batchTransactionWrites(async () => {
         if (!splitTx || !splitValid) return;
         setSplitLoading(true);
         // Track created line ids so a failure after creation (either mid-loop, or
@@ -217,7 +220,7 @@ export function BulkOpsPanel({
         } finally {
             setSplitLoading(false);
         }
-    };
+    });
 
     if (typeof document === 'undefined') return null;
 
