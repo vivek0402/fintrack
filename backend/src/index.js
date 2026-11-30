@@ -41,6 +41,7 @@ const { buildCardDueAlerts, buildCardOverdueAlerts, isCardInDueWindow, isCardOve
 const { istDateStr, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, istAddMonths, istAddDays, istDaysBetween, calendarDateStr } = require('./utils/istDate');
 const { fetchAlertableUserIds, ALERTABLE_USER_IDS_SQL } = require('./utils/alertableUsers');
 const { postDueRecurring } = require('./utils/recurringPosting');
+const { runExclusive, pruneCronRuns } = require('./utils/cronLock');
 const app = express();
 
 // ─── Run pending migrations on startup ───────────────────────────────────────
@@ -341,17 +342,20 @@ app.listen(PORT, () => {
 // Note: this only runs while the server is awake. To keep the SERVER awake on
 // Render/Railway free tier, register https://<your-backend>/health on UptimeRobot
 // (free) with a 5-minute check interval.
-cron.schedule('*/9 * * * *', async () => {
+cron.schedule('*/9 * * * *', runExclusive(pool, 'db-keepalive', async () => {
     try {
         await pool.query('SELECT 1');
     } catch (err) {
         console.error('[KeepAlive] DB ping failed:', err.message);
     }
-});
+}));
+
+// ─── Cron: prune old cron_runs claim rows — daily 3:15am IST ─────────────────
+cron.schedule('15 3 * * *', runExclusive(pool, 'cron-runs-prune', () => pruneCronRuns(pool)), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: process recurring transactions daily at midnight ──────────────────
 // Runs server-side so transactions are generated even if the app isn't opened
-cron.schedule('0 0 * * *', async () => {
+cron.schedule('0 0 * * *', runExclusive(pool, 'recurring-post', async () => {
     console.log('[Cron] Processing recurring transactions...');
     try {
         const today = aiRoutes.dateStr(new Date());
@@ -368,7 +372,7 @@ cron.schedule('0 0 * * *', async () => {
     } catch (err) {
         console.error('[Cron] Recurring job failed:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: post due credit card EMI installments daily at midnight ───────────
 // Sibling to the recurring-transactions cron above -- both post transactions
@@ -377,7 +381,7 @@ cron.schedule('0 0 * * *', async () => {
 // creditCardEmi.js#postDueEmiInstallments (index.js's inline cron bodies
 // aren't unit-tested directly, so it's extracted to be testable without
 // node-cron/the app).
-cron.schedule('0 0 * * *', async () => {
+cron.schedule('0 0 * * *', runExclusive(pool, 'cc-emi-post', async () => {
     console.log('[Cron] Posting due credit card EMI installments...');
     try {
         const { processed, due } = await postDueEmiInstallments(pool);
@@ -385,10 +389,10 @@ cron.schedule('0 0 * * *', async () => {
     } catch (err) {
         console.error('[Cron:CreditCardEmi] job failed:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: bill-due reminders — daily at 8am IST ─────────────────────────────
-cron.schedule('0 8 * * *', async () => {
+cron.schedule('0 8 * * *', runExclusive(pool, 'bill-due-reminders', async () => {
     console.log('[Cron] Checking bill-due reminders...');
     try {
         const userIds = await fetchAlertableUserIds(pool);
@@ -424,10 +428,10 @@ cron.schedule('0 8 * * *', async () => {
     } catch (err) {
         console.error('[Cron:Bills] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: weekly spending summary — Sunday at 9am IST ───────────────────────
-cron.schedule('0 9 * * 0', async () => {
+cron.schedule('0 9 * * 0', runExclusive(pool, 'weekly-spending-summary', async () => {
     console.log('[Cron] Sending weekly spending summaries...');
     try {
         const today = istDateStr();
@@ -458,10 +462,10 @@ cron.schedule('0 9 * * 0', async () => {
     } catch (err) {
         console.error('[Cron:Weekly] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: 8pm daily reminder to log transactions ────────────────────────────
-cron.schedule('0 20 * * *', async () => {
+cron.schedule('0 20 * * *', runExclusive(pool, 'evening-txn-reminder', async () => {
     console.log('[Cron] Sending 8pm transaction reminders...');
     try {
         const today = istDateStr();
@@ -494,10 +498,10 @@ cron.schedule('0 20 * * *', async () => {
     } catch (err) {
         console.error('[Cron:DailyReminder] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: inactivity reminder — daily at noon ───────────────────────────────
-cron.schedule('0 12 * * *', async () => {
+cron.schedule('0 12 * * *', runExclusive(pool, 'inactivity-check', async () => {
     console.log('[Cron] Checking inactivity...');
     try {
         const today = istDateStr();
@@ -533,10 +537,10 @@ cron.schedule('0 12 * * *', async () => {
     } catch (err) {
         console.error('[Cron:Inactivity] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: month-end budget check — daily 8am, last 5 days of month ──────────
-cron.schedule('30 8 * * *', async () => {
+cron.schedule('30 8 * * *', runExclusive(pool, 'month-end-budget-check', async () => {
     try {
         const daysLeft = istDaysInMonth() - istDayOfMonth();
         if (daysLeft > 5) return;
@@ -575,10 +579,10 @@ cron.schedule('30 8 * * *', async () => {
     } catch (err) {
         console.error('[Cron:MonthEnd] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: mid-month spending vs last month — 15th at 10am ───────────────────
-cron.schedule('0 10 15 * *', async () => {
+cron.schedule('0 10 15 * *', runExclusive(pool, 'mid-month-comparison', async () => {
     console.log('[Cron] Sending mid-month spending comparison...');
     try {
         const today = istDateStr();
@@ -630,10 +634,10 @@ cron.schedule('0 10 15 * *', async () => {
     } catch (err) {
         console.error('[Cron:MidMonth] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: goal deadline approaching — daily 9am ─────────────────────────────
-cron.schedule('0 9 * * *', async () => {
+cron.schedule('0 9 * * *', runExclusive(pool, 'goal-deadline-alert', async () => {
     try {
         const today = istDateStr();
         const { rows: goals } = await pool.query(
@@ -664,10 +668,10 @@ cron.schedule('0 9 * * *', async () => {
     } catch (err) {
         console.error('[Cron:GoalDeadline] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: personal loan due date approaching — daily 9am ───────────────────
-cron.schedule('0 9 * * *', async () => {
+cron.schedule('0 9 * * *', runExclusive(pool, 'loan-due-alert', async () => {
     try {
         const today = istDateStr();
         const { rows: loans } = await pool.query(
@@ -704,11 +708,11 @@ cron.schedule('0 9 * * *', async () => {
     } catch (err) {
         console.error('[Cron:PersonalLoanDue] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: credit card bill due within 3 days, or 1-3 days overdue,
 // and unpaid — daily 9am IST ──────────────────────────────────────────────────
-cron.schedule('0 9 * * *', async () => {
+cron.schedule('0 9 * * *', runExclusive(pool, 'card-due-overdue-alert', async () => {
     try {
         const today = istDateStr();
         const userIds = await fetchAlertableUserIds(pool);
@@ -746,10 +750,10 @@ cron.schedule('0 9 * * *', async () => {
     } catch (err) {
         console.error('[Cron:CardDue] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: no goal contributions in 2+ weeks — daily 10am ────────────────────
-cron.schedule('0 10 * * *', async () => {
+cron.schedule('0 10 * * *', runExclusive(pool, 'goal-stalled-alert', async () => {
     try {
         const { rows: goals } = await pool.query(
             `SELECT g.*
@@ -774,10 +778,10 @@ cron.schedule('0 10 * * *', async () => {
     } catch (err) {
         console.error('[Cron:GoalInactive] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: salary not received check — daily 9am, sends only 3rd–8th ─────────
-cron.schedule('30 9 * * *', async () => {
+cron.schedule('30 9 * * *', runExclusive(pool, 'salary-not-received', async () => {
     try {
         const dayOfMonth = istDayOfMonth();
         if (dayOfMonth < 3 || dayOfMonth > 8) return;
@@ -810,10 +814,10 @@ cron.schedule('30 9 * * *', async () => {
     } catch (err) {
         console.error('[Cron:Salary] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: upcoming bills total — every Monday at 9am ────────────────────────
-cron.schedule('0 9 * * 1', async () => {
+cron.schedule('0 9 * * 1', runExclusive(pool, 'upcoming-bills-weekly', async () => {
     console.log('[Cron] Sending upcoming bills weekly total...');
     try {
         const today = istDateStr();
@@ -846,10 +850,10 @@ cron.schedule('0 9 * * 1', async () => {
     } catch (err) {
         console.error('[Cron:WeeklyBills] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: weekly AI briefing — every Monday at 8am IST ──────────────────────
-cron.schedule('0 8 * * 1', async () => {
+cron.schedule('0 8 * * 1', runExclusive(pool, 'weekly-briefings', async () => {
     console.log('[Cron] Generating weekly briefings...');
     let success = 0, failed = 0, skipped = 0;
     try {
@@ -889,12 +893,12 @@ cron.schedule('0 8 * * 1', async () => {
     } catch (err) {
         console.error('[Cron:Briefing] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: daily brief intraday refresh — every 3h (9am/12pm/3pm/6pm IST), silent ──
 // Keeps the dashboard's daily brief content fresh through the day. No push —
 // the 9pm job below is the only one that notifies.
-cron.schedule('0 9,12,15,18 * * *', async () => {
+cron.schedule('0 9,12,15,18 * * *', runExclusive(pool, 'daily-brief-intraday', async () => {
     console.log('[Cron] Refreshing daily briefs (intraday)...');
     let success = 0, failed = 0;
     try {
@@ -923,7 +927,7 @@ cron.schedule('0 9,12,15,18 * * *', async () => {
     } catch (err) {
         console.error('[Cron:DailyBriefRefresh] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: daily opportunity detection — 7am IST ─────────────────────────────
 // Moves the expensive multi-detector scan (10 detectors, ~10 queries even
@@ -932,7 +936,7 @@ cron.schedule('0 9,12,15,18 * * *', async () => {
 // page open. The dashboard now reads the already-detected list via
 // GET /api/ai/opportunities (one cheap SELECT) instead of triggering a fresh
 // POST /detect synchronously on every visit.
-cron.schedule('0 7 * * *', async () => {
+cron.schedule('0 7 * * *', runExclusive(pool, 'opportunity-detection', async () => {
     console.log('[Cron] Detecting opportunities...');
     let success = 0, failed = 0;
     try {
@@ -960,10 +964,10 @@ cron.schedule('0 7 * * *', async () => {
     } catch (err) {
         console.error('[Cron:Opportunities] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: daily AI briefing — every day at 9pm IST ───────────────────────────
-cron.schedule('0 21 * * *', async () => {
+cron.schedule('0 21 * * *', runExclusive(pool, 'daily-briefings', async () => {
     console.log('[Cron] Generating daily briefings...');
     let success = 0, failed = 0, skipped = 0;
     try {
@@ -1006,10 +1010,10 @@ cron.schedule('0 21 * * *', async () => {
     } catch (err) {
         console.error('[Cron:DailyBrief] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: daily mutual fund NAV refresh — 9:30pm IST ─────────────────────────
-cron.schedule('30 21 * * *', async () => {
+cron.schedule('30 21 * * *', runExclusive(pool, 'mf-nav-refresh', async () => {
     console.log('[Cron] Refreshing mutual fund NAVs...');
     let updated = 0, failed = 0;
     try {
@@ -1036,10 +1040,10 @@ cron.schedule('30 21 * * *', async () => {
     } catch (err) {
         console.error('[Cron] NAV refresh job failed:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: weekend spending spike — Sunday 8pm ────────────────────────────────
-cron.schedule('0 20 * * 0', async () => {
+cron.schedule('0 20 * * 0', runExclusive(pool, 'weekend-spend-spike', async () => {
     console.log('[Cron] Checking weekend spending spike...');
     try {
         const sunday = istDateStr();
@@ -1082,10 +1086,10 @@ cron.schedule('0 20 * * 0', async () => {
     } catch (err) {
         console.error('[Cron:WeekendSpike] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: day-of-week spending pattern — Sunday 7am ─────────────────────────
-cron.schedule('0 7 * * 0', async () => {
+cron.schedule('0 7 * * 0', runExclusive(pool, 'day-of-week-patterns', async () => {
     console.log('[Cron] Analyzing day-of-week spending patterns...');
     try {
         const userIds = await fetchAlertableUserIds(pool);
@@ -1129,4 +1133,4 @@ cron.schedule('0 7 * * 0', async () => {
     } catch (err) {
         console.error('[Cron:DayPattern] fatal:', err.message);
     }
-}, { timezone: 'Asia/Kolkata' });
+}), { timezone: 'Asia/Kolkata' });
