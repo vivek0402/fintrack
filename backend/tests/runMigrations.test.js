@@ -245,16 +245,18 @@ describe('runMigrations', () => {
 describe('pool max parsing', () => {
     const maxFor = (val) => {
         const old = process.env.PG_POOL_MAX;
-        if (val === undefined) delete process.env.PG_POOL_MAX; else process.env.PG_POOL_MAX = val;
+        process.env.PG_POOL_MAX = val === undefined ? '' : val;
         let max;
         jest.isolateModules(() => { max = require('../src/db/pool').options.max; });
         if (old === undefined) delete process.env.PG_POOL_MAX; else process.env.PG_POOL_MAX = old;
         return max;
     };
-    test('defaults to 10, honours >=2, rejects junk and <2', () => {
+    test('defaults to 10, honours >=2, clamps <2 to 2, rejects junk', () => {
         expect(maxFor(undefined)).toBe(10);
+        expect(maxFor('')).toBe(10);
         expect(maxFor('5')).toBe(5);
-        expect(maxFor('1')).toBe(10);
+        expect(maxFor('1')).toBe(2);
+        expect(maxFor('0')).toBe(2);
         expect(maxFor('abc')).toBe(10);
     });
 });

@@ -1,7 +1,9 @@
 const { Pool } = require('pg');
 require('dotenv').config();
 
-const poolMax = parseInt(process.env.PG_POOL_MAX, 10);
+// Valid number < 2 clamps to 2; unset/non-numeric falls back to 10.
+const parsedMax = parseInt(process.env.PG_POOL_MAX, 10);
+const poolMax = Number.isNaN(parsedMax) ? 10 : Math.max(parsedMax, 2);
 
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
@@ -9,7 +11,7 @@ const pool = new Pool({
         ? { rejectUnauthorized: false }
         : false,
     // Keep instances x max under the Supabase pooler's connection limit (min 2: the migration runner may hold one).
-    max: poolMax >= 2 ? poolMax : 10,
+    max: poolMax,
     keepAlive: true, // half-open sessions holding the migration lock die sooner
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
