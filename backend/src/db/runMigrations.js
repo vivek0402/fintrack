@@ -1,44 +1,75 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 
-// Arbitrary fixed key for the migration advisory lock. Every instance must use
-// the same value so they serialize against each other.
-const MIGRATION_LOCK_KEY = 724001;
+const LEASE_ID = 1;
 
-// Runs pending *.sql migrations, serialized across instances with a Postgres
-// session advisory lock. NOTE: session advisory locks need a session-mode
-// connection (Supabase session pooler or direct, port 5432), NOT the
-// transaction pooler (6543), where the lock would not stay on one connection.
+// Instances serialize their boot migrations through a single-row lease table,
+// not a Postgres advisory lock. Session advisory locks do not work through
+// Supabase's transaction pooler (6543): lock and unlock can land on different
+// backends and the lock leaks. A lease row works through any pooler, and it is
+// crash-safe because it expires on its own if the holder dies.
+const LEASE_TABLE_SQL = `CREATE TABLE IF NOT EXISTS migration_lease (
+    id INTEGER PRIMARY KEY CHECK (id = ${LEASE_ID}),
+    holder TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL
+)`;
+
+const ACQUIRE_SQL = `INSERT INTO migration_lease (id, holder, expires_at)
+     VALUES (${LEASE_ID}, $1, NOW() + ($2 * INTERVAL '1 millisecond'))
+     ON CONFLICT (id) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+     WHERE migration_lease.expires_at < NOW()
+     RETURNING holder`;
+const RENEW_SQL = `UPDATE migration_lease SET expires_at = NOW() + ($2 * INTERVAL '1 millisecond') WHERE id = ${LEASE_ID} AND holder = $1`;
+const RELEASE_SQL = `DELETE FROM migration_lease WHERE id = ${LEASE_ID} AND holder = $1`;
+
 const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function runMigrations(pool, migrationsDir, { pollMs = 2000, maxWaitMs = 10 * 60 * 1000, sleep = defaultSleep } = {}) {
+// Runs pending *.sql migrations, one instance at a time (see lease note above).
+async function runMigrations(pool, migrationsDir, {
+    pollMs = 2000,
+    maxWaitMs = 10 * 60 * 1000,
+    leaseMs = 5 * 60 * 1000,
+    sleep = defaultSleep,
+} = {}) {
     const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
+    const holder = `${process.env.RENDER_INSTANCE_ID || os.hostname()}:${process.pid}:${crypto.randomUUID()}`;
+    const leaseSecs = Math.round(leaseMs / 1000);
 
     const client = await pool.connect();
-    let locked = false;
+    let acquired = false;
     try {
-        // Poll with pg_try_advisory_lock so the wait is bounded: if another
-        // instance is migrating we wait for it, but never forever.
+        // Must exist before migrations run, so it is not a numbered migration.
+        // Two instances racing the CREATE can hit a unique/duplicate error.
+        try {
+            await client.query(LEASE_TABLE_SQL);
+        } catch (err) {
+            if (err.code !== '23505' && err.code !== '42P07') throw err;
+        }
+
+        // Poll so the wait is bounded: if another instance is migrating we wait
+        // for it, but never forever.
         let waited = 0;
         let warned = false;
         for (;;) {
-            const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [MIGRATION_LOCK_KEY]);
-            if (rows[0] && rows[0].locked) { locked = true; break; }
+            const { rows } = await client.query(ACQUIRE_SQL, [holder, leaseMs]);
+            if (rows.length > 0) { acquired = true; break; }
             if (!warned) {
-                console.log('[Migrations] waiting for migration lock (another instance is migrating)…');
+                console.log(`[Migrations] waiting for migration lease (another instance is migrating; a crashed holder's lease expires after ${leaseSecs}s)...`);
                 warned = true;
             }
             if (waited >= maxWaitMs) {
                 // Don't throw/exit: another instance is presumably migrating, and
                 // exiting would just crash-loop this one.
-                console.error(`[Migrations] gave up waiting for migration lock after ${Math.round(waited / 1000)}s — skipping migrations on this instance`);
+                console.error(`[Migrations] gave up waiting for migration lease after ${Math.round(waited / 1000)}s (a crashed holder's lease expires after ${leaseSecs}s) — skipping migrations on this instance`);
                 return;
             }
             await sleep(pollMs);
             waited += pollMs;
         }
 
-        // Read the applied set only AFTER taking the lock, so an instance that
+        // Read the applied set only AFTER taking the lease, so an instance that
         // waited sees the other instance's work and skips it.
         // Skip files already applied — avoids re-executing all migrations (catalog
         // IO on every CREATE ... IF NOT EXISTS) on every single server boot.
@@ -54,6 +85,11 @@ async function runMigrations(pool, migrationsDir, { pollMs = 2000, maxWaitMs = 1
             if (applied.has(file)) {
                 console.log(`⏭️  Skipping already-applied migration: ${file}`);
                 continue;
+            }
+            const renewed = await client.query(RENEW_SQL, [holder, leaseMs]);
+            if (renewed.rowCount === 0) {
+                console.error('[Migrations] lost migration lease — stopping');
+                return;
             }
             const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
             try {
@@ -76,18 +112,17 @@ async function runMigrations(pool, migrationsDir, { pollMs = 2000, maxWaitMs = 1
             }
         }
     } finally {
-        if (locked) {
+        if (acquired) {
             try {
-                await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+                await client.query(RELEASE_SQL, [holder]);
             } catch (err) {
-                console.error('[Migrations] Failed to release advisory lock:', err.message);
+                console.error('[Migrations] Failed to release migration lease:', err.message);
             }
         }
-        // Always destroy the connection: it guarantees the session lock is
-        // dropped and keeps migration-file session state (SET, etc.) away from
-        // app traffic.
+        // Always destroy the connection so migration-file session state (SET,
+        // etc.) never reaches app traffic.
         client.release(true);
     }
 }
 
-module.exports = { runMigrations, MIGRATION_LOCK_KEY };
+module.exports = { runMigrations, LEASE_ID };
