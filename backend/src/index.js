@@ -41,7 +41,7 @@ const { buildCardDueAlerts, buildCardOverdueAlerts, isCardInDueWindow, isCardOve
 const { istDateStr, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, istAddMonths, istAddDays, istDaysBetween, calendarDateStr } = require('./utils/istDate');
 const { fetchAlertableUserIds, ALERTABLE_USER_IDS_SQL } = require('./utils/alertableUsers');
 const { postDueRecurring } = require('./utils/recurringPosting');
-const { runExclusive, pruneCronRuns } = require('./utils/cronLock');
+const { runExclusive, pruneCronRuns, setCronReadiness } = require('./utils/cronLock');
 const app = express();
 
 // ─── Run pending migrations on startup ───────────────────────────────────────
@@ -82,7 +82,8 @@ async function runMigrations() {
         }
     }
 }
-runMigrations().catch(err => console.error('[Migrations] Fatal:', err.message));
+const migrationsReady = runMigrations().catch(err => console.error('[Migrations] Fatal:', err.message));
+setCronReadiness(migrationsReady);
 // Render's load balancer is the one hop Express trusts. That is not enough to
 // see the client behind Cloudflare, so the rate limiters key on clientIp()
 // (CF-Connecting-IP) instead of req.ip -- see middleware/rateLimitKey.js.
@@ -351,7 +352,14 @@ cron.schedule('*/9 * * * *', runExclusive(pool, 'db-keepalive', async () => {
 }));
 
 // ─── Cron: prune old cron_runs claim rows — daily 3:15am IST ─────────────────
-cron.schedule('15 3 * * *', runExclusive(pool, 'cron-runs-prune', () => pruneCronRuns(pool)), { timezone: 'Asia/Kolkata' });
+cron.schedule('15 3 * * *', runExclusive(pool, 'cron-runs-prune', async () => {
+    try {
+        const n = await pruneCronRuns(pool);
+        console.log(`[Cron:Prune] removed ${n} old cron_runs rows`);
+    } catch (err) {
+        console.error('[Cron:Prune] failed:', err.message);
+    }
+}), { timezone: 'Asia/Kolkata' });
 
 // ─── Cron: process recurring transactions daily at midnight ──────────────────
 // Runs server-side so transactions are generated even if the app isn't opened

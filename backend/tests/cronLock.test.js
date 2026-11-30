@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { claimCronRun, runExclusive, pruneCronRuns } = require('../src/utils/cronLock');
+const { claimCronRun, runExclusive, pruneCronRuns, setCronReadiness } = require('../src/utils/cronLock');
 
 const poolReturning = (rows) => ({ query: jest.fn(async () => ({ rows })) });
 
@@ -64,12 +64,61 @@ describe('runExclusive', () => {
         const fn = jest.fn();
         const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
         const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-        await expect(runExclusive(pool, 'j', fn)()).resolves.toBeUndefined();
+        await expect(runExclusive(pool, 'j', fn, { sleep: async () => {} })()).resolves.toBeUndefined();
         expect(fn).not.toHaveBeenCalled();
         const logged = [...spy.mock.calls, ...logSpy.mock.calls].flat().join(' ');
         expect(logged).toContain('[CronLock] claim failed for j: db down');
         spy.mockRestore();
         logSpy.mockRestore();
+    });
+});
+
+describe('runExclusive hardening', () => {
+    afterEach(() => { setCronReadiness(Promise.resolve()); jest.restoreAllMocks(); });
+    const ok = () => poolReturning([{ job_name: 'j' }]);
+
+    test('rejection from fn propagates', async () => {
+        await expect(runExclusive(ok(), 'j', async () => { throw new Error('boom'); })()).rejects.toThrow('boom');
+    });
+
+    test('uses ctx.date for the slot', async () => {
+        const pool = ok();
+        await runExclusive(pool, 'j', async () => {})({ date: new Date('2026-03-04T05:06:07.800Z') });
+        expect(new Date(pool.query.mock.calls[0][1][1]).toISOString()).toBe('2026-03-04T05:06:00.000Z');
+    });
+
+    test('waits for readiness before claiming', async () => {
+        let release;
+        setCronReadiness(new Promise((r) => { release = r; }));
+        const pool = ok();
+        const p = runExclusive(pool, 'j', async () => {})();
+        await new Promise((r) => setImmediate(r));
+        expect(pool.query).not.toHaveBeenCalled();
+        release();
+        await p;
+        expect(pool.query).toHaveBeenCalledTimes(1);
+    });
+
+    test('retries a transient claim error then runs fn', async () => {
+        const pool = { query: jest.fn().mockRejectedValueOnce(new Error('blip')).mockResolvedValue({ rows: [{ job_name: 'j' }] }) };
+        const sleep = jest.fn(async () => {});
+        const fn = jest.fn(async () => {});
+        await runExclusive(pool, 'j', fn, { sleep })();
+        expect(sleep).toHaveBeenCalledWith(500);
+        expect(fn).toHaveBeenCalledTimes(1);
+        expect(pool.query.mock.calls[0][1][1]).toEqual(pool.query.mock.calls[1][1][1]);
+    });
+
+    test('three failures fail closed with error logged', async () => {
+        const pool = { query: jest.fn(async () => { throw new Error('down'); }) };
+        const sleep = jest.fn(async () => {});
+        const fn = jest.fn();
+        const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        await runExclusive(pool, 'j', fn, { sleep })();
+        expect(pool.query).toHaveBeenCalledTimes(3);
+        expect(sleep.mock.calls.map((c) => c[0])).toEqual([500, 2000]);
+        expect(fn).not.toHaveBeenCalled();
+        expect(spy.mock.calls.flat().join(' ')).toContain('[CronLock] claim failed for j: down');
     });
 });
 
