@@ -9,16 +9,34 @@ const MIGRATION_LOCK_KEY = 724001;
 // session advisory lock. NOTE: session advisory locks need a session-mode
 // connection (Supabase session pooler or direct, port 5432), NOT the
 // transaction pooler (6543), where the lock would not stay on one connection.
-async function runMigrations(pool, migrationsDir) {
+const defaultSleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function runMigrations(pool, migrationsDir, { pollMs = 2000, maxWaitMs = 10 * 60 * 1000, sleep = defaultSleep } = {}) {
     const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
 
     const client = await pool.connect();
-    let unlockFailed = false;
     let locked = false;
     try {
-        // Blocks until any other booting instance has finished its migrations.
-        await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
-        locked = true;
+        // Poll with pg_try_advisory_lock so the wait is bounded: if another
+        // instance is migrating we wait for it, but never forever.
+        let waited = 0;
+        let warned = false;
+        for (;;) {
+            const { rows } = await client.query('SELECT pg_try_advisory_lock($1) AS locked', [MIGRATION_LOCK_KEY]);
+            if (rows[0] && rows[0].locked) { locked = true; break; }
+            if (!warned) {
+                console.log('[Migrations] waiting for migration lock (another instance is migrating)…');
+                warned = true;
+            }
+            if (waited >= maxWaitMs) {
+                // Don't throw/exit: another instance is presumably migrating, and
+                // exiting would just crash-loop this one.
+                console.error(`[Migrations] gave up waiting for migration lock after ${Math.round(waited / 1000)}s — skipping migrations on this instance`);
+                return;
+            }
+            await sleep(pollMs);
+            waited += pollMs;
+        }
 
         // Read the applied set only AFTER taking the lock, so an instance that
         // waited sees the other instance's work and skips it.
@@ -47,6 +65,9 @@ async function runMigrations(pool, migrationsDir) {
                 ).catch(() => {}); // log table may not exist yet on the very first-ever run — degrade silently
             } catch (err) {
                 console.error(`❌ Migration failed: ${file} — ${err.message}`);
+                // Clears an aborted explicit BEGIN so later statements on this
+                // session work; a harmless no-op warning otherwise.
+                await client.query('ROLLBACK').catch(() => {});
                 // TODO: Sentry.captureMessage once observability lands
                 await client.query(
                     `INSERT INTO schema_migrations_log (filename, status, error_message) VALUES ($1, 'failed', $2)`,
@@ -59,13 +80,13 @@ async function runMigrations(pool, migrationsDir) {
             try {
                 await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
             } catch (err) {
-                unlockFailed = true;
                 console.error('[Migrations] Failed to release advisory lock:', err.message);
             }
         }
-        // Destroying the connection guarantees the session lock is dropped.
-        if (unlockFailed) client.release(true);
-        else client.release();
+        // Always destroy the connection: it guarantees the session lock is
+        // dropped and keeps migration-file session state (SET, etc.) away from
+        // app traffic.
+        client.release(true);
     }
 }
 
