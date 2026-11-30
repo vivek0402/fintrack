@@ -1,9 +1,9 @@
 const os = require('os');
 
 // Lets N instances share one cron schedule: each tick is claimed by inserting
+// (job_name, minute-slot) into cron_runs; only the instance whose insert wins runs it.
 // NOTE: per-tick dedup, not a mutex: a run outlasting its interval can overlap the
 // next tick on another instance.
-// (job_name, minute-slot) into cron_runs; only the instance whose insert wins runs it.
 
 function instanceId() {
     return `${process.env.RENDER_INSTANCE_ID || os.hostname()}:${process.pid}`;

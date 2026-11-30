@@ -7,6 +7,12 @@ jest.mock('../src/db/pool', () => ({
     query: jest.fn(),
     connect: jest.fn(),
 }));
+// The limiter's Postgres store would consume the ordered pool.query mocks below;
+// swap in express-rate-limit's in-memory store (store behavior has its own tests).
+jest.mock('../src/middleware/pgRateLimitStore', () => {
+    const { MemoryStore } = require('express-rate-limit');
+    return { PgRateLimitStore: MemoryStore, pruneRateLimitHits: jest.fn() };
+});
 jest.mock('../src/middleware/auth', () => (req, res, next) => {
     req.user = { id: 'user-123', email: 'test@example.com' };
     next();

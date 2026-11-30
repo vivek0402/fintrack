@@ -41,6 +41,7 @@ const { buildCardDueAlerts, buildCardOverdueAlerts, isCardInDueWindow, isCardOve
 const { istDateStr, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, istAddMonths, istAddDays, istDaysBetween, calendarDateStr } = require('./utils/istDate');
 const { fetchAlertableUserIds, ALERTABLE_USER_IDS_SQL } = require('./utils/alertableUsers');
 const { postDueRecurring } = require('./utils/recurringPosting');
+const { PgRateLimitStore, pruneRateLimitHits } = require('./middleware/pgRateLimitStore');
 const { runExclusive, pruneCronRuns, setCronReadiness } = require('./utils/cronLock');
 const app = express();
 
@@ -149,6 +150,9 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // and 429 every call -- seen as "Failed to load dashboard data" with zeros.
 // 600 still tripped in heavy sessions (category picker came up empty), so
 // this is sized well above normal use and only bounds runaway clients.
+// apiLimiter, refreshLimiter, suggestLimiter and contextLimiter are only
+// runaway-client bounds, so per-instance MemoryStore is fine and avoids a DB
+// write per request. Security-relevant limiters below use the shared Postgres store.
 const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 200000, // 100x headroom (2026-11-30); per-user keyed, only stops runaway clients
@@ -166,6 +170,8 @@ const apiLimiter = rateLimit({
 
 // Strict limiter for OTP verification (prevents brute-force of 6-digit codes)
 const otpVerifyLimiter = rateLimit({
+    store: new PgRateLimitStore({ pool, prefix: 'otp' }),
+    passOnStoreError: true,
     windowMs: 10 * 60 * 1000, // 10 minutes
     max: 10,
     keyGenerator: ipKey,
@@ -177,6 +183,8 @@ const otpVerifyLimiter = rateLimit({
 
 // Auth endpoint limiter (login, register, forgot-password)
 const authLimiter = rateLimit({
+    store: new PgRateLimitStore({ pool, prefix: 'auth' }),
+    passOnStoreError: true,
     windowMs: 15 * 60 * 1000,
     max: 30,
     keyGenerator: ipKey,
@@ -200,6 +208,8 @@ const refreshLimiter = rateLimit({
 // Skips /agent/* — the Fin chatbot has its own, more generous limiter (see routes/agents.js)
 // since a single conversation naturally involves many more round-trips than a one-shot report.
 const aiLimiter = rateLimit({
+    store: new PgRateLimitStore({ pool, prefix: 'ai' }),
+    passOnStoreError: true,
     windowMs: 60 * 60 * 1000, // 1 hour
     max: 30,
     standardHeaders: true,
@@ -358,6 +368,16 @@ cron.schedule('15 3 * * *', runExclusive(pool, 'cron-runs-prune', async () => {
         console.log(`[Cron:Prune] removed ${n} old cron_runs rows`);
     } catch (err) {
         console.error('[Cron:Prune] failed:', err.message);
+    }
+}), { timezone: 'Asia/Kolkata' });
+
+// ─── Cron: prune expired rate_limit_hits rows — daily 3:20am IST ─────────────
+cron.schedule('20 3 * * *', runExclusive(pool, 'rate-limit-prune', async () => {
+    try {
+        const n = await pruneRateLimitHits(pool);
+        console.log(`[Cron:RateLimitPrune] removed ${n} expired rate_limit_hits rows`);
+    } catch (err) {
+        console.error('[Cron:RateLimitPrune] failed:', err.message);
     }
 }), { timezone: 'Asia/Kolkata' });
 

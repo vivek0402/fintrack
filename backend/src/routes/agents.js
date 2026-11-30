@@ -1,6 +1,7 @@
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const pool = require('../db/pool');
+const { PgRateLimitStore } = require('../middleware/pgRateLimitStore');
 const auth = require('../middleware/auth');
 const { aiComplete } = require('../utils/ai');
 const { calculateEMI, monthsRemainingForLoan } = require('../utils/amortization');
@@ -15,6 +16,8 @@ router.use(auth);
 // report, so it gets its own, more generous budget instead of sharing the
 // global 30/hour AI limiter (which still governs every other /api/ai route).
 const agentChatLimiter = rateLimit({
+    store: new PgRateLimitStore({ pool, prefix: 'agent-chat' }),
+    passOnStoreError: true,
     windowMs: 60 * 60 * 1000, // 1 hour
     max: 60,
     standardHeaders: true,
