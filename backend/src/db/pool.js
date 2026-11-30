@@ -6,7 +6,8 @@ const pool = new Pool({
     ssl: process.env.NODE_ENV === 'production'
         ? { rejectUnauthorized: false }
         : false,
-    max: 10,
+    // Keep instances x max under the Supabase pooler's connection limit.
+    max: Number(process.env.PG_POOL_MAX) || 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
 });

@@ -4,7 +4,6 @@ const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const { userOrIpKey, ipKey, rejectExpiredToken } = require('./middleware/rateLimitKey');
 const cron = require('node-cron');
-const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
 
@@ -42,48 +41,12 @@ const { istDateStr, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthS
 const { fetchAlertableUserIds, ALERTABLE_USER_IDS_SQL } = require('./utils/alertableUsers');
 const { postDueRecurring } = require('./utils/recurringPosting');
 const { PgRateLimitStore, pruneRateLimitHits } = require('./middleware/pgRateLimitStore');
+const { runMigrations } = require('./db/runMigrations');
 const { runExclusive, pruneCronRuns, setCronReadiness } = require('./utils/cronLock');
 const app = express();
 
 // ─── Run pending migrations on startup ───────────────────────────────────────
-async function runMigrations() {
-    const migrationsDir = path.join(__dirname, 'db', 'migrations');
-    const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
-
-    // Skip files already applied — avoids re-executing all migrations (catalog
-    // IO on every CREATE ... IF NOT EXISTS) on every single server boot.
-    let applied = new Set();
-    try {
-        const { rows } = await pool.query(
-            `SELECT filename FROM schema_migrations_log WHERE status = 'success'`
-        );
-        applied = new Set(rows.map(r => r.filename));
-    } catch { /* log table absent on a fresh DB — treat everything as pending */ }
-
-    for (const file of files) {
-        if (applied.has(file)) {
-            console.log(`⏭️  Skipping already-applied migration: ${file}`);
-            continue;
-        }
-        const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-        try {
-            await pool.query(sql);
-            console.log(`✅ Migration applied: ${file}`);
-            await pool.query(
-                `INSERT INTO schema_migrations_log (filename, status) VALUES ($1, 'success')`,
-                [file]
-            ).catch(() => {}); // log table may not exist yet on the very first-ever run — degrade silently
-        } catch (err) {
-            console.error(`❌ Migration failed: ${file} — ${err.message}`);
-            // TODO: Sentry.captureMessage once observability lands
-            await pool.query(
-                `INSERT INTO schema_migrations_log (filename, status, error_message) VALUES ($1, 'failed', $2)`,
-                [file, err.message]
-            ).catch(() => {});
-        }
-    }
-}
-const migrationsReady = runMigrations().catch(err => console.error('[Migrations] Fatal:', err.message));
+const migrationsReady = runMigrations(pool, path.join(__dirname, 'db', 'migrations')).catch(err => console.error('[Migrations] Fatal:', err.message));
 setCronReadiness(migrationsReady);
 // Render's load balancer is the one hop Express trusts. That is not enough to
 // see the client behind Cloudflare, so the rate limiters key on clientIp()
