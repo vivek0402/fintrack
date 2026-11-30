@@ -12,7 +12,7 @@ const pool = new Pool({
         : false,
     // Keep instances x max under the Supabase pooler's connection limit (min 2: the migration runner may hold one).
     max: poolMax,
-    keepAlive: true, // half-open sessions holding the migration lock die sooner
+    keepAlive: true, // detect dead half-open connections sooner
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
 });
