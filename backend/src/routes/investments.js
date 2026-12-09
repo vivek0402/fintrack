@@ -180,7 +180,7 @@ router.post('/', async (req, res) => {
 router.patch('/:id', async (req, res) => {
     try {
         const existing = await pool.query(
-            'SELECT id, user_id FROM investments WHERE id = $1',
+            'SELECT id, user_id, units FROM investments WHERE id = $1',
             [req.params.id]
         );
         if (existing.rows.length === 0)
@@ -194,7 +194,7 @@ router.patch('/:id', async (req, res) => {
         if (units !== undefined && (!isPositiveNumber(units) || !(roundUnits(units) > 0)))
             return res.status(400).json({ error: 'units must be greater than 0.' });
 
-        const result = await pool.query(
+        const updateHolding = (db) => db.query(
             `UPDATE investments SET
                current_nav_or_price = COALESCE($1, current_nav_or_price),
                units = COALESCE($2, units),
@@ -205,6 +205,34 @@ router.patch('/:id', async (req, res) => {
              WHERE id = $6 AND user_id = $7 RETURNING *`,
             [current_nav_or_price, units, name, account_label, notes, req.params.id, req.user.id]
         );
+
+        // Units set by hand are no longer what the buys and sales add up to, so
+        // undoing one of those later would be wrong: its transactions become
+        // plain rows. Transactions first, the lock order their DELETE/PUT use.
+        const unitsChange = units !== undefined && units !== null
+            && roundUnits(units) !== Number(existing.rows[0].units);
+        let result;
+        if (!unitsChange) {
+            result = await updateHolding(pool);
+        } else {
+            const client = await pool.connect();
+            try {
+                await client.query('BEGIN');
+                await client.query(
+                    `UPDATE transactions SET investment_transaction_id = NULL
+                     WHERE user_id = $1 AND investment_transaction_id IN
+                       (SELECT id FROM investment_transactions WHERE investment_id = $2)`,
+                    [req.user.id, req.params.id]
+                );
+                result = await updateHolding(client);
+                await client.query('COMMIT');
+            } catch (err) {
+                await client.query('ROLLBACK');
+                throw err;
+            } finally {
+                client.release();
+            }
+        }
         res.json({ investment: withComputedFields(result.rows[0]) });
     } catch (err) {
         console.error('[Investments]', err.message);

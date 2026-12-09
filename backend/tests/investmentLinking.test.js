@@ -292,6 +292,36 @@ describe('DELETE /api/transactions/:id on a linked row', () => {
         expect(ran(client, /^COMMIT|UPDATE investments|DELETE FROM investment_transactions/)).toHaveLength(0);
     });
 
+    // Whole holding sold without a bank row (or at price 0): it is hidden and
+    // there is nothing the user could delete first.
+    test('a fully sold holding with no sale transaction lets the purchase go, unchanged', async () => {
+        const client = fakeClient([
+            [/^DELETE FROM transactions WHERE id/, [deleted]],
+            ...ledgerHandlers({
+                holding: { id: 'inv-1', units: '0.000000', purchase_price_per_unit: '200.00' },
+                entries: [entry('led-1', 'buy', 10, 200, 200), entry('led-2', 'sell', 10, 0, 200)],
+            }),
+        ]);
+        expect((await del()).status).toBe(200);
+        expect(ran(client, /^COMMIT/)).toHaveLength(1);
+        expect(ran(client, /UPDATE investments|UPDATE investment_transactions|DELETE FROM investment_transactions/)).toHaveLength(0);
+    });
+
+    test('a fully sold holding with a sale transaction still asks for that first', async () => {
+        const client = fakeClient([
+            [/^DELETE FROM transactions WHERE id/, [deleted]],
+            ...ledgerHandlers({
+                holding: { id: 'inv-1', units: '0.000000', purchase_price_per_unit: '200.00' },
+                entries: [entry('led-1', 'buy', 10, 200, 200), entry('led-2', 'sell', 10, 250, 200)],
+                saleRows: [{}],
+            }),
+        ]);
+        const res = await del();
+        expect(res.status).toBe(409);
+        expect(res.body.error).toMatch(/delete the sale first/i);
+        expect(ran(client, /^COMMIT/)).toHaveLength(0);
+    });
+
     // Two deletes on one holding must queue, not deadlock: every path takes the
     // holding before any of its ledger rows.
     test('locks the holding before the ledger row', async () => {
@@ -365,6 +395,44 @@ describe('PUT /api/transactions/:id on a linked row', () => {
         expect(res.body.code).toBe('LINKED_INVESTMENT');
         expect(res.body.error).toMatch(/delete it and add it again/i);
         expect(ran(client, /^UPDATE|^COMMIT/)).toHaveLength(0);
+    });
+});
+
+// Replaying the ledger assumes it explains the units; after a hand edit it no
+// longer does, so the holding's transactions become plain rows.
+describe('PATCH /api/investments/:id and linked transactions', () => {
+    const holding = { id: 'inv-1', user_id: 'user-123', units: '10.000000', purchase_price_per_unit: '100.00', current_nav_or_price: '110.00' };
+    const patch = body => request(buildApp()).patch('/api/investments/inv-1').send(body);
+    const setup = () => {
+        pool.query.mockResolvedValue({ rows: [holding] });
+        return fakeClient([[/^UPDATE investments/, [{ ...holding, units: '8.000000' }]]]);
+    };
+
+    test('new units unlink the holding\'s transactions in the same DB transaction', async () => {
+        const client = setup();
+        const res = await patch({ units: 8 });
+        expect(res.status).toBe(200);
+        expect(res.body.investment.units).toBe('8.000000');
+        const sqls = client.query.mock.calls.map(([sql]) => sql);
+        expect(sqls[0]).toBe('BEGIN');
+        expect(sqls.at(-1)).toBe('COMMIT');
+        // Transactions before the holding: the lock order DELETE and PUT use.
+        expect(sqls[1]).toMatch(/^UPDATE transactions SET investment_transaction_id = NULL/);
+        expect(sqls[1]).toMatch(/FROM investment_transactions WHERE investment_id = \$2/);
+        expect(client.query.mock.calls[1][1]).toEqual(['user-123', 'inv-1']);
+        expect(sqls[2]).toMatch(/^UPDATE investments/);
+        expect(pool.query.mock.calls.some(([sql]) => /UPDATE/.test(sql))).toBe(false);
+    });
+
+    test.each([
+        { current_nav_or_price: 120 },
+        { name: 'Infosys' },
+        { units: 10, name: 'Infosys' },
+    ])('%j leaves them linked', async body => {
+        const client = setup();
+        expect((await patch(body)).status).toBe(200);
+        const all = [...pool.query.mock.calls, ...client.query.mock.calls].map(([sql]) => sql);
+        expect(all.filter(sql => /investment_transaction_id/.test(sql))).toHaveLength(0);
     });
 });
 

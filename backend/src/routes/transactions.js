@@ -773,8 +773,9 @@ router.put('/:id', async (req, res) => {
 
 // Deleting a transaction linked to a buy or sell undoes that ledger row: a buy
 // takes its units and cost back out, a sale puts its units back. If later sales
-// depend on a buy's units, nothing is deleted (409). Transactions with no link
-// never touch holdings.
+// depend on a buy's units, nothing is deleted (409), unless the holding is sold
+// out with no sale transaction to delete, which deletes this row alone.
+// Transactions with no link never touch holdings.
 router.delete('/:id', async (req, res) => {
     try {
         const client = await pool.connect();

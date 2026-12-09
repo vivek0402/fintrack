@@ -123,28 +123,33 @@ async function saveAverages(client, updates) {
     }
 }
 
-// Why a purchase can't be taken back. "Delete the sale first" is only possible
-// when that sale has a transaction to delete.
-async function soldSinceMessage(client, userId, entries) {
+// Whether one of the sales in `entries` has a transaction the user can delete.
+async function hasSaleTransaction(client, userId, entries) {
     const saleIds = entries.filter(e => e.transaction_type === 'sell').map(e => e.id);
     const { rows } = await client.query(
         'SELECT 1 FROM transactions WHERE investment_transaction_id = ANY($1::uuid[]) AND user_id = $2 LIMIT 1',
         [saleIds, userId]
     );
-    return rows.length
-        ? 'Some of these units have been sold since this purchase. Delete the sale first, then delete this.'
-        : 'Some of these units have been sold or removed since this purchase, and there is no sale transaction to delete. Delete the holding on the Investments page first, then delete this.';
+    return rows.length > 0;
 }
 
-// Undoes a ledger row. Returns null on success, or the message explaining why
-// nothing may change (the caller must then ROLLBACK).
+// Undoes a ledger row. Returns null when the caller may go on, or the message
+// explaining why nothing may change (the caller must then ROLLBACK).
 async function reverseLedgerEntry(client, userId, ledgerId) {
     const locked = await lockLedgerEntry(client, userId, ledgerId);
     if (!locked) return null;
     const { holding, entries } = locked;
 
     const result = replayLedger(Number(holding.units), Number(holding.purchase_price_per_unit), entries, { remove: true });
-    if (!result.ok) return soldSinceMessage(client, userId, entries);
+    if (!result.ok) {
+        if (await hasSaleTransaction(client, userId, entries))
+            return 'Some of these units have been sold since this purchase. Delete the sale first, then delete this.';
+        // Sold out with no sale to delete: the holding is hidden, so there is
+        // nothing the user could do. Let the transaction go and leave the
+        // holding and its ledger as they are.
+        if (Number(holding.units) === 0) return null;
+        return 'Some of these units have been sold or removed since this purchase, and there is no sale transaction to delete. Delete the holding on the Investments page first, then delete this.';
+    }
 
     await client.query(
         'UPDATE investments SET units = $1, purchase_price_per_unit = $2, updated_at = NOW() WHERE id = $3',
