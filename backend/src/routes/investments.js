@@ -2,9 +2,19 @@ const express = require('express');
 const pool = require('../db/pool');
 const auth = require('../middleware/auth');
 const { isPositiveNumber, isNonNegativeNumber, isValidDateString, isValidInvestmentType } = require('../utils/validation');
+const { round2, roundUnits, insertLedgerEntry, insertLinkedTransaction } = require('../utils/investmentLedger');
+const { istDateStr } = require('../utils/istDate');
+const { learnInBackground } = require('../utils/txClassifierStore');
 const router = express.Router();
 
 router.use(auth);
+
+// True when `id` is one of the user's bank accounts.
+async function ownsBankAccount(userId, id) {
+    if (!/^[1-9]\d{0,8}$/.test(String(id))) return false;
+    const { rows } = await pool.query('SELECT id FROM bank_accounts WHERE id = $1 AND user_id = $2', [id, userId]);
+    return rows.length > 0;
+}
 
 function withComputedFields(row) {
     const units = parseFloat(row.units);
@@ -30,7 +40,8 @@ function withComputedFields(row) {
 router.get('/', async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT * FROM investments WHERE user_id = $1',
+            // A fully sold holding (0 units) keeps its history but isn't listed.
+            'SELECT * FROM investments WHERE user_id = $1 AND units > 0',
             [req.user.id]
         );
         const investments = result.rows
@@ -46,7 +57,8 @@ router.get('/', async (req, res) => {
 router.get('/summary', async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT * FROM investments WHERE user_id = $1',
+            // A fully sold holding (0 units) keeps its history but isn't listed.
+            'SELECT * FROM investments WHERE user_id = $1 AND units > 0',
             [req.user.id]
         );
         const investments = result.rows.map(withComputedFields);
@@ -102,13 +114,13 @@ router.get('/summary', async (req, res) => {
 
 router.post('/', async (req, res) => {
     try {
-        const { type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes } = req.body;
+        const { type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes, paid_from_account_id } = req.body;
 
         if (!type || !name || units === undefined || purchase_price_per_unit === undefined || current_nav_or_price === undefined || !purchase_date)
             return res.status(400).json({ error: 'type, name, units, purchase_price_per_unit, current_nav_or_price and purchase_date are required.' });
         if (!isValidInvestmentType(type))
             return res.status(400).json({ error: 'Invalid investment type.' });
-        if (!isPositiveNumber(units))
+        if (!isPositiveNumber(units) || !(roundUnits(units) > 0))
             return res.status(400).json({ error: 'units must be greater than 0.' });
         if (!isNonNegativeNumber(purchase_price_per_unit))
             return res.status(400).json({ error: 'purchase_price_per_unit must be 0 or greater.' });
@@ -119,12 +131,46 @@ router.post('/', async (req, res) => {
         if (new Date(purchase_date) > new Date())
             return res.status(400).json({ error: 'purchase_date cannot be in the future.' });
 
-        const result = await pool.query(
+        const insertHolding = (db) => db.query(
             `INSERT INTO investments (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
             [req.user.id, type, name, ticker_or_folio || null, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label || null, notes || null]
         );
-        res.status(201).json({ investment: withComputedFields(result.rows[0]) });
+
+        // No bank account named: the holding is just recorded, no money moves.
+        if (paid_from_account_id === undefined || paid_from_account_id === null || paid_from_account_id === '') {
+            const result = await insertHolding(pool);
+            return res.status(201).json({ investment: withComputedFields(result.rows[0]) });
+        }
+
+        const amount = round2(roundUnits(units) * parseFloat(purchase_price_per_unit));
+        if (!(amount > 0))
+            return res.status(400).json({ error: 'To pay from a bank account, units times purchase price must be more than 0.' });
+        if (!(await ownsBankAccount(req.user.id, paid_from_account_id)))
+            return res.status(400).json({ error: 'Invalid paid_from_account_id.' });
+
+        const client = await pool.connect();
+        let holding, transaction;
+        try {
+            await client.query('BEGIN');
+            holding = (await insertHolding(client)).rows[0];
+            const ledgerId = await insertLedgerEntry(client, {
+                investmentId: holding.id, userId: req.user.id, type: 'buy', units: roundUnits(units),
+                price: purchase_price_per_unit, date: purchase_date, notes, avgBefore: purchase_price_per_unit,
+            });
+            transaction = await insertLinkedTransaction(client, {
+                userId: req.user.id, type: 'expense', amount, description: `Bought ${name}`,
+                date: purchase_date, accountId: Number(paid_from_account_id), ledgerId,
+            });
+            await client.query('COMMIT');
+        } catch (err) {
+            await client.query('ROLLBACK');
+            throw err;
+        } finally {
+            client.release();
+        }
+        res.status(201).json({ investment: withComputedFields(holding), transaction });
+        learnInBackground(pool, req.user.id, transaction);
     } catch (err) {
         console.error('[Investments]', err.message);
         res.status(500).json({ error: 'Server error.' });
@@ -145,7 +191,7 @@ router.patch('/:id', async (req, res) => {
         const { current_nav_or_price, units, name, account_label, notes } = req.body;
         if (current_nav_or_price !== undefined && !isNonNegativeNumber(current_nav_or_price))
             return res.status(400).json({ error: 'current_nav_or_price must be 0 or greater.' });
-        if (units !== undefined && !isPositiveNumber(units))
+        if (units !== undefined && (!isPositiveNumber(units) || !(roundUnits(units) > 0)))
             return res.status(400).json({ error: 'units must be greater than 0.' });
 
         const result = await pool.query(
@@ -166,6 +212,81 @@ router.patch('/:id', async (req, res) => {
     }
 });
 
+// Sells some or all of a holding. The average buy price stays as it is. With
+// account_id the proceeds land in that bank account as a linked income row.
+router.post('/:id/sell', async (req, res) => {
+    try {
+        const existing = await pool.query('SELECT id, user_id FROM investments WHERE id = $1', [req.params.id]);
+        if (existing.rows.length === 0)
+            return res.status(404).json({ error: 'Investment not found.' });
+        if (existing.rows[0].user_id !== req.user.id)
+            return res.status(403).json({ error: 'Forbidden.' });
+
+        const { units, price_per_unit, date, account_id } = req.body;
+        if (!isPositiveNumber(units) || !(roundUnits(units) > 0))
+            return res.status(400).json({ error: 'units must be greater than 0.' });
+        if (!isNonNegativeNumber(price_per_unit))
+            return res.status(400).json({ error: 'price_per_unit must be 0 or greater.' });
+        if (!isValidDateString(date))
+            return res.status(400).json({ error: 'date must be a valid date (YYYY-MM-DD).' });
+        if (date.slice(0, 10) > istDateStr())
+            return res.status(400).json({ error: 'date cannot be in the future.' });
+        const hasAccount = account_id !== undefined && account_id !== null && account_id !== '';
+        if (hasAccount && !(await ownsBankAccount(req.user.id, account_id)))
+            return res.status(400).json({ error: 'Invalid account_id.' });
+
+        const soldUnits = roundUnits(units);
+        const price = parseFloat(price_per_unit);
+        const proceeds = round2(soldUnits * price);
+
+        const client = await pool.connect();
+        let holding, transaction = null;
+        try {
+            await client.query('BEGIN');
+            // Row lock: two sales arriving together must not both pass the check.
+            const { rows: [held] } = await client.query(
+                'SELECT * FROM investments WHERE id = $1 AND user_id = $2 FOR UPDATE',
+                [req.params.id, req.user.id]
+            );
+            if (!held) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ error: 'Investment not found.' });
+            }
+            if (soldUnits > Number(held.units)) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: `You only hold ${Number(held.units)} units.`, code: 'INSUFFICIENT_UNITS' });
+            }
+            holding = (await client.query(
+                'UPDATE investments SET units = units - $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+                [soldUnits, held.id]
+            )).rows[0];
+            const ledgerId = await insertLedgerEntry(client, {
+                investmentId: held.id, userId: req.user.id, type: 'sell', units: soldUnits,
+                price, date, avgBefore: held.purchase_price_per_unit,
+            });
+            if (hasAccount && proceeds > 0) {
+                transaction = await insertLinkedTransaction(client, {
+                    userId: req.user.id, type: 'income', amount: proceeds, description: `Sold ${held.name}`,
+                    date, accountId: Number(account_id), ledgerId,
+                });
+            }
+            await client.query('COMMIT');
+        } catch (err) {
+            await client.query('ROLLBACK');
+            throw err;
+        } finally {
+            client.release();
+        }
+        res.status(201).json({ investment: withComputedFields(holding), transaction });
+        if (transaction) learnInBackground(pool, req.user.id, transaction);
+    } catch (err) {
+        console.error('[Investments]', err.message);
+        res.status(500).json({ error: 'Server error.' });
+    }
+});
+
+// Deleting a holding keeps its transactions: the money did move. Its ledger rows
+// cascade away, which leaves those transactions unlinked (ON DELETE SET NULL).
 router.delete('/:id', async (req, res) => {
     try {
         const existing = await pool.query(

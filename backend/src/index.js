@@ -1014,7 +1014,7 @@ cron.schedule('30 21 * * *', runExclusive(pool, 'mf-nav-refresh', async () => {
     let updated = 0, failed = 0;
     try {
         const { rows: schemes } = await pool.query(
-            `SELECT DISTINCT scheme_code FROM investments WHERE scheme_code IS NOT NULL AND type = 'mutual_fund'`
+            `SELECT DISTINCT scheme_code FROM investments WHERE scheme_code IS NOT NULL AND type = 'mutual_fund' AND units > 0`
         );
         for (const { scheme_code } of schemes) {
             try {

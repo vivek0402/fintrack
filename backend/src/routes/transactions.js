@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const { notifyOnce } = require('../utils/fcm');
 const { isPositiveNumber, isNonNegativeNumber, isValidDateString, isValidTransactionType, isValidInvestmentType } = require('../utils/validation');
 const { weightedAverageBuy } = require('../utils/investmentMath');
+const { roundUnits, insertLedgerEntry, reverseLedgerEntry, updateLedgerEntry } = require('../utils/investmentLedger');
 const { applyGoalContribution, fireGoalMilestoneChecks } = require('../utils/goals');
 const { nonSpendingExclusionSQL } = require('../utils/savingsRate');
 const { suggest, learnInBackground, unlearnInBackground, relearnInBackground } = require('../utils/txClassifierStore');
@@ -268,7 +269,7 @@ router.post('/', async (req, res) => {
 
                 if (!isValidInvestmentType(invType))
                     return res.status(400).json({ error: 'Invalid investment type.' });
-                if (!isPositiveNumber(units))
+                if (!isPositiveNumber(units) || !(roundUnits(units) > 0))
                     return res.status(400).json({ error: 'Investment units must be greater than 0.' });
                 if (!isNonNegativeNumber(price_per_unit))
                     return res.status(400).json({ error: 'Investment price_per_unit must be 0 or greater.' });
@@ -303,12 +304,22 @@ router.post('/', async (req, res) => {
 
                 if (investment_details) {
                     let investment, isNewHolding;
+                    // The holding's average before this buy, kept on the ledger
+                    // row so the buy can be taken out again.
+                    let avgBefore = price_per_unit;
 
                     if (invType === 'mutual_fund' && scheme_code) {
                         // Race-free path: a unique index on (user_id, scheme_code) lets Postgres
                         // resolve concurrent/double-submitted buys of the same fund atomically —
                         // no separate SELECT-then-branch window for two requests to both "see" no
                         // existing holding and both INSERT a duplicate.
+                        // The lock and read are only for avgBefore.
+                        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`${req.user.id}:scheme:${scheme_code}`]);
+                        const { rows: held } = await client.query(
+                            `SELECT * FROM investments WHERE user_id = $1 AND scheme_code = $2 FOR UPDATE`,
+                            [req.user.id, scheme_code]
+                        );
+                        if (held.length) avgBefore = held[0].purchase_price_per_unit;
                         const upsertResult = await client.query(
                             `INSERT INTO investments
                                 (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price,
@@ -341,18 +352,19 @@ router.post('/', async (req, res) => {
                         let existing;
                         if (ticker_or_folio) {
                             existing = await client.query(
-                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND ticker_or_folio = $3`,
+                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND ticker_or_folio = $3 ORDER BY units DESC FOR UPDATE`,
                                 [req.user.id, invType, ticker_or_folio]
                             );
                         } else {
                             existing = await client.query(
-                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND LOWER(name) = LOWER($3)`,
+                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND LOWER(name) = LOWER($3) ORDER BY units DESC FOR UPDATE`,
                                 [req.user.id, invType, name.trim()]
                             );
                         }
 
                         if (existing.rows.length > 0) {
-                            const row = existing.rows[0];
+                            const row = existing.rows[0]; // may hold 0 units (sold out)
+                            avgBefore = row.purchase_price_per_unit;
                             const { newUnits, newPrice } = weightedAverageBuy(
                                 parseFloat(row.units), parseFloat(row.purchase_price_per_unit),
                                 parseFloat(units), parseFloat(price_per_unit)
@@ -380,13 +392,14 @@ router.post('/', async (req, res) => {
                         }
                     }
 
-                    // First writer to investment_transactions — every buy made via this flow
-                    // gets a proper ledger entry for downstream analytics use.
-                    await client.query(
-                        `INSERT INTO investment_transactions (investment_id, user_id, transaction_type, units, price_per_unit, transaction_date, notes)
-                         VALUES ($1, $2, 'buy', $3, $4, $5, $6)`,
-                        [investment.id, req.user.id, units, price_per_unit, date, invNotes || null]
-                    );
+                    // Every buy made via this flow gets a ledger entry, linked to
+                    // the transaction that paid for it.
+                    const ledgerId = await insertLedgerEntry(client, {
+                        investmentId: investment.id, userId: req.user.id, type: 'buy', units: roundUnits(units),
+                        price: price_per_unit, date, notes: invNotes, avgBefore,
+                    });
+                    await client.query('UPDATE transactions SET investment_transaction_id = $1 WHERE id = $2', [ledgerId, tx.id]);
+                    tx.investment_transaction_id = ledgerId;
 
                     investmentResult = {
                         id: investment.id,
@@ -582,12 +595,12 @@ router.post('/', async (req, res) => {
     }
 });
 
-// Note: editing a transaction never touches the investments/investment_transactions
-// rows it may have created — that buy already happened; reversing it via edit could
-// leave undefined states if other buys/sells occurred on the holding since. Deliberate.
-// Goal linkage is different: saved_amount is a plain running total with no
-// weighted-average complexity, so it's safe (and expected) to keep it accurate
-// across edits -- see the goal-reconciliation block below.
+// A transaction linked to a buy or sell (investment_transaction_id) keeps that
+// ledger row in step: a new amount changes its price per unit (units are fixed)
+// and, for a buy, the holding's average; a new date moves it. Changing its type
+// or taking it out of the investment category is refused with 409.
+// Transactions with no link (anything from before linking) never touch holdings.
+// Goal saved_amount is kept accurate too -- see the reconciliation block below.
 router.put('/:id', async (req, res) => {
     try {
         const { type, amount, description, notes, tags, date, category_id, credit_card_id, payment_method } = req.body;
@@ -622,7 +635,7 @@ router.put('/:id', async (req, res) => {
         );
         if (existing.rows.length === 0)
             return res.status(404).json({ error: 'Transaction not found.' });
-        const before = existing.rows[0];
+        let before = existing.rows[0];
 
         // credit_card_id: explicitly clear it (not just leave stale) whenever the
         // client sends payment_method other than 'Credit Card', or sends
@@ -636,7 +649,7 @@ router.put('/:id', async (req, res) => {
         // the contribution needs to be reconciled on the goal(s) involved.
         const goalIdProvided = 'goal_id' in req.body;
         const clearGoalId = goalIdProvided && req.body.goal_id === null;
-        const newGoalId = goalIdProvided ? (req.body.goal_id || null) : before.goal_id;
+        let newGoalId = goalIdProvided ? (req.body.goal_id || null) : before.goal_id;
         const newAmount = amount !== undefined ? parseFloat(amount) : parseFloat(before.amount);
 
         // account_id: same "explicit null to clear" pattern. The form sends it on
@@ -666,6 +679,42 @@ router.put('/:id', async (req, res) => {
         try {
             await client.query('BEGIN');
 
+            let categoryToWrite = category_id;
+            if (before.investment_transaction_id) {
+                // Re-read under a lock so two edits can't both reprice the buy.
+                const { rows: locked } = await client.query(
+                    'SELECT * FROM transactions WHERE id = $1 AND user_id = $2 FOR UPDATE',
+                    [req.params.id, req.user.id]
+                );
+                if (!locked.length) {
+                    await client.query('ROLLBACK');
+                    return res.status(404).json({ error: 'Transaction not found.' });
+                }
+                before = locked[0];
+                if (!goalIdProvided) newGoalId = before.goal_id;
+            }
+            if (before.investment_transaction_id) {
+                // The UPDATE below writes category_id as given, so an omitted one
+                // would drop the category.
+                categoryToWrite = 'category_id' in req.body ? (category_id || null) : before.category_id;
+                let leavesInvestments = false;
+                if (before.category_id && categoryToWrite !== before.category_id) {
+                    const { rows: cats } = await client.query(
+                        'SELECT id, is_investment_category FROM categories WHERE id = ANY($1::uuid[])',
+                        [[before.category_id, categoryToWrite].filter(Boolean)]
+                    );
+                    const isInvestment = id => cats.some(c => c.id === id && c.is_investment_category);
+                    leavesInvestments = isInvestment(before.category_id) && !isInvestment(categoryToWrite);
+                }
+                if (leavesInvestments || (type !== undefined && type !== before.type)) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({
+                        error: 'This is linked to an investment, so its type and category can\'t change. Delete it and add it again.',
+                        code: 'LINKED_INVESTMENT',
+                    });
+                }
+            }
+
             const result = await client.query(
                 `UPDATE transactions SET
              type = COALESCE($1,type), amount = COALESCE($2,amount),
@@ -678,12 +727,21 @@ router.put('/:id', async (req, res) => {
              account_id = CASE WHEN $16::boolean THEN $17::int ELSE account_id END,
              payment_method = COALESCE($8,payment_method), updated_at = NOW()
            WHERE id = $9 AND user_id = $10 RETURNING *`,
-                [type, amount, description, notes, tags, date, category_id, payment_method,
+                [type, amount, description, notes, tags, date, categoryToWrite, payment_method,
                  req.params.id, req.user.id, 'notes' in req.body && req.body.notes === null,
                  clearCreditCardId, credit_card_id || null,
                  clearGoalId, goalIdProvided && req.body.goal_id ? req.body.goal_id : null,
                  accountProvided, newAccountId]
             );
+
+            if (before.investment_transaction_id) {
+                // The form resends the amount on every save; only a real change
+                // may overwrite the price (the paid total can include fees).
+                await updateLedgerEntry(client, req.user.id, before.investment_transaction_id, {
+                    amount: newAmount !== parseFloat(before.amount) ? newAmount : undefined,
+                    date,
+                });
+            }
 
             const goalChanged = before.goal_id !== newGoalId;
             const amountChangedOnSameGoal = !goalChanged && newGoalId && newAmount !== parseFloat(before.amount);
@@ -713,8 +771,10 @@ router.put('/:id', async (req, res) => {
 });
 
 
-// Note: deleting a transaction never unwinds the matched investments/investment_transactions
-// rows either, for the same reason as the PUT handler above. Deliberate.
+// Deleting a transaction linked to a buy or sell undoes that ledger row: a buy
+// takes its units and cost back out, a sale puts its units back. If later sales
+// depend on a buy's units, nothing is deleted (409). Transactions with no link
+// never touch holdings.
 router.delete('/:id', async (req, res) => {
     try {
         const client = await pool.connect();
@@ -743,6 +803,7 @@ router.delete('/:id', async (req, res) => {
             // CURRENT_TIMESTAMP is the transaction start), so a sibling with a
             // different created_at predates the payment.
             const deleted = result.rows[0];
+            const removed = [deleted];
             if (deleted.transfer_group_id) {
                 const isCardSideOfPayment = deleted.credit_card_id != null && (deleted.tags || []).includes('credit_card_payment');
                 if (isCardSideOfPayment) {
@@ -753,10 +814,19 @@ router.delete('/:id', async (req, res) => {
                         [deleted.transfer_group_id, req.user.id, deleted.created_at_exact]
                     );
                 }
-                await client.query(
-                    'DELETE FROM transactions WHERE transfer_group_id = $1 AND user_id = $2',
+                const siblings = await client.query(
+                    'DELETE FROM transactions WHERE transfer_group_id = $1 AND user_id = $2 RETURNING investment_transaction_id',
                     [deleted.transfer_group_id, req.user.id]
                 );
+                removed.push(...(siblings?.rows || []));
+            }
+            for (const row of removed) {
+                if (!row.investment_transaction_id) continue;
+                const refusal = await reverseLedgerEntry(client, req.user.id, row.investment_transaction_id);
+                if (refusal) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: refusal, code: 'SOLD_SINCE' });
+                }
             }
             await client.query(
                 'INSERT INTO transaction_deletions (user_id, source) VALUES ($1, $2)',

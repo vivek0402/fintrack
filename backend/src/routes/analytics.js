@@ -241,7 +241,7 @@ router.get('/networth', async (req, res) => {
                 [req.user.id]
             ),
             pool.query(
-                `SELECT COALESCE(SUM(units * current_nav_or_price), 0) AS total FROM investments WHERE user_id = $1`,
+                `SELECT COALESCE(SUM(units * current_nav_or_price), 0) AS total FROM investments WHERE user_id = $1 AND units > 0`,
                 [req.user.id]
             ),
             fetchTotalCreditCardOutstanding(pool, req.user.id),
@@ -430,7 +430,7 @@ router.get('/asset-allocation', async (req, res) => {
             ),
             pool.query(
                 `SELECT type, COALESCE(SUM(units * current_nav_or_price), 0) AS total
-                 FROM investments WHERE user_id = $1
+                 FROM investments WHERE user_id = $1 AND units > 0
                  GROUP BY type`,
                 [req.user.id]
             ),

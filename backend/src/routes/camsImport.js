@@ -116,10 +116,12 @@ router.post('/cams-statement/:jobId/confirm', async (req, res) => {
         // SELECT per holding inside the loop.
         const folioNumbers = holdings.map(h => h.folio_number).filter(Boolean);
         const existingRes = await pool.query(
-            'SELECT id, ticker_or_folio FROM investments WHERE user_id=$1 AND ticker_or_folio = ANY($2)',
+            // Sold-out (0 unit) holdings match too, so a re-bought fund comes back
+            // instead of being duplicated. Ordered so a held row wins the Map.
+            'SELECT id, ticker_or_folio, units FROM investments WHERE user_id=$1 AND ticker_or_folio = ANY($2) ORDER BY units',
             [req.user.id, folioNumbers]
         );
-        const existingByFolio = new Map(existingRes.rows.map(r => [r.ticker_or_folio, r.id]));
+        const existingByFolio = new Map(existingRes.rows.map(r => [r.ticker_or_folio, r]));
 
         const client = await pool.connect();
         let created = 0;
@@ -136,12 +138,15 @@ router.post('/cams-statement/:jobId/confirm', async (req, res) => {
                 }
                 const purchaseDetails = Array.isArray(h.purchase_details) ? h.purchase_details : [];
 
-                const existingId = existingByFolio.get(h.folio_number);
+                const existing = existingByFolio.get(h.folio_number);
+                // A sold-out holding's old cost means nothing now: take it afresh
+                // from the statement, as for a new one.
+                const soldOut = existing && Number(existing.units) === 0;
 
-                if (existingId) {
+                if (existing && !soldOut) {
                     await client.query(
                         'UPDATE investments SET units=$1, current_nav_or_price=$2, updated_at=NOW() WHERE id=$3',
-                        [units, nav, existingId]
+                        [units, nav, existing.id]
                     );
                     updated++;
                 } else {
@@ -154,6 +159,15 @@ router.post('/cams-statement/:jobId/confirm', async (req, res) => {
                         purchaseDate = earliest.date;
                         const earliestPrice = parseFloat(earliest.price_per_unit);
                         if (isPositiveNumber(earliestPrice)) purchasePrice = earliestPrice;
+                    }
+
+                    if (soldOut) {
+                        await client.query(
+                            'UPDATE investments SET units=$1, current_nav_or_price=$2, purchase_price_per_unit=$3, purchase_date=$4, updated_at=NOW() WHERE id=$5',
+                            [units, nav, purchasePrice, purchaseDate, existing.id]
+                        );
+                        updated++;
+                        continue;
                     }
 
                     await client.query(

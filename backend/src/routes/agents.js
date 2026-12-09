@@ -99,12 +99,12 @@ async function fetchInvestmentAdvisorData(userId) {
     const [holdingsRes, topHoldingsRes, snapshotsRes, bankRes] = await Promise.all([
         pool.query(
             `SELECT name, type, units, purchase_price_per_unit, current_nav_or_price
-             FROM investments WHERE user_id = $1`,
+             FROM investments WHERE user_id = $1 AND units > 0`,
             [userId]
         ),
         pool.query(
             `SELECT name, type, units, current_nav_or_price, (units * current_nav_or_price) AS current_value
-             FROM investments WHERE user_id = $1
+             FROM investments WHERE user_id = $1 AND units > 0
              ORDER BY current_value DESC LIMIT 5`,
             [userId]
         ),

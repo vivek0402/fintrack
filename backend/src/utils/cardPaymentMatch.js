@@ -61,6 +61,7 @@ const CANDIDATES_QUERY = `
       AND t.type = 'expense'
       AND t.credit_card_id IS NULL
       AND t.transfer_group_id IS NULL
+      AND t.investment_transaction_id IS NULL
       AND NOT (COALESCE(t.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])
       AND t.date >= $2 AND t.date <= $3
     ORDER BY t.date ASC

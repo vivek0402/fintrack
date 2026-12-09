@@ -256,7 +256,7 @@ async function linkExistingPayment(req, res, txId, paymentMethod) {
         const [cardCheck, txCheck] = await Promise.all([
             client.query(`SELECT id, bank_name, card_name FROM credit_cards WHERE id = $1 AND user_id = $2`, [req.params.id, req.user.id]),
             client.query(
-                `SELECT t.id, t.amount, t.date, t.tags, t.transfer_group_id, t.account_id, t.credit_card_id, t.type, b.name AS account_name
+                `SELECT t.id, t.amount, t.date, t.tags, t.transfer_group_id, t.account_id, t.credit_card_id, t.type, t.investment_transaction_id, b.name AS account_name
                  FROM transactions t LEFT JOIN bank_accounts b ON b.id = t.account_id
                  WHERE t.id = $1 AND t.user_id = $2`,
                 [txId, req.user.id]),
@@ -266,7 +266,8 @@ async function linkExistingPayment(req, res, txId, paymentMethod) {
         if (!tx) return res.status(404).json({ error: 'Transaction not found' });
         const tags = tx.tags || [];
         // No bank account is fine: imported debits (bank statement, SMS) don't have one.
-        if (tx.type !== 'expense' || tx.credit_card_id || tx.transfer_group_id
+        // A row linked to an investment purchase is not a card bill payment.
+        if (tx.type !== 'expense' || tx.credit_card_id || tx.transfer_group_id || tx.investment_transaction_id
             || tags.includes('credit_card_payment') || tags.includes('transfer')) {
             return res.status(409).json({ error: 'That transaction is already linked or is not a bank debit' });
         }
