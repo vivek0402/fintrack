@@ -23,7 +23,8 @@
 //     credit_card_id is set, or payment_method is Cash, Wallet or Credit Card
 //     on a row that is not an SMS or bank statement import (those send no
 //     payment method, so they are stored as 'Cash' although the debit came
-//     from the bank)
+//     from the bank) and not posted by the app itself (recurring, group split
+//     or split-with-friends: nobody chose that 'Cash')
 //   - NOT a transfer or card-bill-payment leg (transfer_group_id, or tagged
 //     transfer / credit_card_payment): those name their account on purpose
 //   - NOT a goal contribution or personal-loan leg: those move money between

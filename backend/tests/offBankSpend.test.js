@@ -29,6 +29,36 @@ describe('isOffBankSpend', () => {
     });
 });
 
+describe('auto-posted rows: nobody chose their Cash', () => {
+    const markers = [
+        ['a recurring posting', { recurring_id: 'r1' }],
+        ['a group split share', { split_id: 4 }],
+        ['a group split share whose group was deleted', { tags: ['group-split'] }],
+        ['a split-with-friends share', { in_expense_split: true }],
+    ];
+
+    test.each(markers)('%s may be on the bank', (_name, marker) => {
+        expect(isOffBankSpend(row({ payment_method: 'Cash', ...marker }))).toBe(false);
+    });
+
+    test.each(markers)('%s on a credit card is still off the bank', (_name, marker) => {
+        expect(isOffBankSpend(row({ credit_card_id: 3, ...marker }))).toBe(true);
+    });
+
+    test('a group alone is no marker: users add their own transactions to groups', () => {
+        expect(isOffBankSpend(row({ payment_method: 'Cash', group_id: 2, tags: ['food'] }))).toBe(true);
+    });
+
+    test('the SQL looks at the same markers', () => {
+        const sql = offBankSpendSQL('t');
+        expect(sql).toContain('t.recurring_id IS NULL');
+        expect(sql).toContain('t.split_id IS NULL');
+        expect(sql).toContain("NOT ('group-split' = ANY(COALESCE(t.tags, '{}')))");
+        expect(sql).toContain('NOT EXISTS (SELECT 1 FROM expense_splits es WHERE es.transaction_id = t.id)');
+        expect(sql).not.toContain('group_id');
+    });
+});
+
 describe('offBankSpendSQL', () => {
     test('lists the same methods and sources as the JS rule, NULL-safe', () => {
         const sql = offBankSpendSQL('t');
