@@ -92,17 +92,17 @@ describe('buildDailyBriefPoints — heads_up', () => {
 });
 
 describe('buildDailyBriefPoints — today_status', () => {
-    test('reads "left today" when running under budget', () => {
+    test('reads "under pace" when the daily average is under budget', () => {
         const todayStatus = findPoint(buildDailyBriefPoints(baseData()), 'today_status');
         expect(todayStatus.label).toBe('Budget');
-        expect(todayStatus.value).toBe('₹938 left today');
+        expect(todayStatus.value).toBe('₹938 a day under pace');
         expect(todayStatus.insight).toBe('Running ₹938 under your ₹2,204/day budget');
     });
 
-    test('reads "over today" when running over budget', () => {
+    test('reads "over pace" when the daily average is over budget', () => {
         const data = baseData({ pace: { ideal_daily_budget: 1000, avg_daily_so_far: 1500 } });
         const todayStatus = findPoint(buildDailyBriefPoints(data), 'today_status');
-        expect(todayStatus.value).toBe('₹500 over today');
+        expect(todayStatus.value).toBe('₹500 a day over pace');
         expect(todayStatus.insight).toBe('Running ₹500 over your ₹1,000/day budget');
     });
 

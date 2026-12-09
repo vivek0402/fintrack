@@ -155,6 +155,37 @@ describe('unchanged-points cache skip (comparisons/risk-flag fields included)', 
     });
 });
 
+describe('daily brief fallback narrative (AI unavailable)', () => {
+    const spent = { count: 1, total: 250 };
+    const none = { count: 0, total: 0 };
+
+    test.each([
+        [none, none, "Here's your daily brief: nothing was logged yesterday, and you haven't spent anything today."],
+        [spent, none, "Here's your daily brief: yesterday's spend was ₹250, and you haven't spent anything today."],
+        [none, spent, "Here's your daily brief: nothing was logged yesterday, and today so far you've spent ₹250."],
+        [spent, spent, "Here's your daily brief: yesterday's spend was ₹250, and today so far you've spent ₹250."],
+    ])('reads as a sentence (yesterday %o, today %o)', (yesterday, todaySoFar, sentence) => {
+        expect(aiRouter.fallbackDailyNarrative({ yesterday, today_so_far: todaySoFar })).toBe(sentence);
+    });
+
+    test('is what gets stored when the AI call fails', async () => {
+        jest.clearAllMocks();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        pool.connect.mockResolvedValue(mockClient);
+        pool.query.mockResolvedValue({ rows: [] });
+        mockClient.query.mockImplementation((sql) => Promise.resolve(
+            /INSERT INTO daily_briefings/i.test(sql) ? { rows: [{ id: 'brief-1' }] } : { rows: [] }
+        ));
+        aiComplete.mockRejectedValueOnce(new Error('down'));
+
+        await request(buildApp()).post('/api/ai/briefing/daily/generate');
+
+        const [, params] = mockClient.query.mock.calls.find(([sql]) => /INSERT INTO daily_briefings/i.test(sql));
+        expect(params[3]).toBe("Here's your daily brief: nothing was logged yesterday, and you haven't spent anything today.");
+        console.error.mockRestore();
+    });
+});
+
 describe('daily brief spending figures', () => {
     beforeEach(() => {
         jest.clearAllMocks();

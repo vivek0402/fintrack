@@ -1624,8 +1624,8 @@ function buildDailyBriefPoints(data) {
             value: paceDirection === null
                 ? 'Add income to see your daily budget'
                 : paceDirection === 'under'
-                    ? `${inr(Math.abs(paceDelta))} left today`
-                    : `${inr(Math.abs(paceDelta))} over today`,
+                    ? `${inr(Math.abs(paceDelta))} a day under pace`
+                    : `${inr(Math.abs(paceDelta))} a day over pace`,
             insight: paceDirection === null
                 ? 'Add your income to see your ideal daily budget'
                 : paceDirection === 'under'
@@ -1649,6 +1649,13 @@ function buildDailyBriefPoints(data) {
     ];
 
     return points;
+}
+
+// Used when the AI call fails.
+function fallbackDailyNarrative({ yesterday, today_so_far }) {
+    const before = yesterday.count > 0 ? `yesterday's spend was ${inr(yesterday.total)}` : 'nothing was logged yesterday';
+    const now = today_so_far.count > 0 ? `today so far you've spent ${inr(today_so_far.total)}` : "you haven't spent anything today";
+    return `Here's your daily brief: ${before}, and ${now}.`;
 }
 
 // Only genuinely urgent items win a slot here -- a due bill or a real risk
@@ -1788,7 +1795,7 @@ Reminder: keep your reply to ${NARRATIVE_WORD_LIMIT} words or fewer, at most one
             narrative = (await aiComplete('daily-briefing', [{ role: 'user', content: prompt }])).trim();
         } catch (err) {
             console.error('[DailyBrief] AI narrative failed:', err.message);
-            narrative = `Here's your daily brief: ${points[0].label.toLowerCase()} was ${points[0].value}, and today so far you've spent ${points[1].value}.`;
+            narrative = fallbackDailyNarrative(data);
         }
 
         // Hard backstop — truncate if the model ignores the word-limit instruction
@@ -1983,5 +1990,6 @@ module.exports.mondayOf = mondayOf;
 module.exports.generateDailyBriefing = generateDailyBriefing;
 module.exports.rankActionCandidates = rankActionCandidates;
 module.exports.buildDailyBriefPoints = buildDailyBriefPoints;
+module.exports.fallbackDailyNarrative = fallbackDailyNarrative;
 module.exports.filterRepeatedRiskFlags = filterRepeatedRiskFlags;
 module.exports.dateStr = dateStr;
