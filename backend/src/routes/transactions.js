@@ -11,6 +11,9 @@ const { collectEntrySignals } = require('../utils/txEntrySignals');
 const { checkLargeCharge } = require('../utils/largeChargeAlert');
 const router = express.Router();
 
+// Expenses paid these ways never move a bank balance (a card's bill payment does).
+const OFF_BANK_METHODS = ['Cash', 'Wallet', 'Credit Card'];
+
 router.use(auth);
 
 router.get('/earliest', async (req, res) => {
@@ -160,7 +163,9 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
     try {
-        const { type, amount, description, notes, tags, date, category_id, account_id, credit_card_id, payment_method, investment_details, goal_id, source } = req.body;
+        const { type, amount, description, notes, tags, date, category_id, account_id, credit_card_id, payment_method, goal_id, source } = req.body;
+        // Holding details describe a purchase, so money coming in can't carry them.
+        const investment_details = type === 'expense' ? req.body.investment_details : undefined;
         if (!type || !amount || !description || !date)
             return res.status(400).json({ error: 'Type, amount, description and date are required.' });
         if (!isValidTransactionType(type))
@@ -224,6 +229,12 @@ router.post('/', async (req, res) => {
         // dedicated import routes, never by client-supplied input here.
         const txSource = source === 'sms' ? 'sms' : 'manual';
 
+        // No account chosen: fall back to the default bank, unless this was paid
+        // in a way that doesn't touch one. Callers that send no payment method
+        // (SMS import) still get the default.
+        const useDefaultBank = !account_id && !credit_card_id
+            && !(type === 'expense' && OFF_BANK_METHODS.includes(payment_method));
+
         let tx;
         let investmentResult = null;
         let goalResult = null;
@@ -236,8 +247,7 @@ router.post('/', async (req, res) => {
             );
             tx = result.rows[0];
 
-            // Auto-assign to default account if none provided
-            if (!account_id) {
+            if (useDefaultBank) {
                 const { rows: defaults } = await pool.query(
                     `SELECT id FROM bank_accounts WHERE user_id = $1 AND is_default = TRUE LIMIT 1`,
                     [req.user.id]
@@ -282,7 +292,7 @@ router.post('/', async (req, res) => {
                 );
                 tx = txResult.rows[0];
 
-                if (!account_id) {
+                if (useDefaultBank) {
                     const { rows: defaults } = await client.query(
                         `SELECT id FROM bank_accounts WHERE user_id = $1 AND is_default = TRUE LIMIT 1`,
                         [req.user.id]

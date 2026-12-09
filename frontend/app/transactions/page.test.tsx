@@ -236,15 +236,15 @@ describe('URL params', () => {
 });
 
 describe('summary and describe-it line', () => {
-    it('shows the month as the title with the net figure and the four stats', async () => {
+    it('shows the month as the title with what is left and the four stats', async () => {
         render(<TransactionsPage />);
         expect(await inList('Coffee')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument();
-        expect(screen.getByText('Money in')).toBeInTheDocument();
-        expect(screen.getByText('Money out')).toBeInTheDocument();
+        expect(screen.getByText('In')).toBeInTheDocument();
+        expect(screen.getByText('Spent')).toBeInTheDocument();
         expect(screen.getAllByText('Transactions')).toHaveLength(2); // page meta line + stat label
-        expect(screen.getByText('Largest')).toBeInTheDocument();
-        expect(screen.getByText(/^Net in /)).toBeInTheDocument();
+        expect(screen.getByText('Invested')).toBeInTheDocument();
+        expect(screen.getByText(/^Left in /)).toBeInTheDocument();
     });
 
     it('has a describe-it input that stays disabled until something is typed, and no Quick add FAB', async () => {

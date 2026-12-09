@@ -21,8 +21,7 @@ const today = new Date().toISOString().split('T')[0];
 
 const props = (over: Partial<MobileHomeProps> = {}): MobileHomeProps => ({
     month: 11, year: 2026, isCurrentMonth: true, onPickMonth: vi.fn(), greeting: 'Good evening, Asha', loading: false,
-    net: 49400, income: 96500, expenses: 47100, savingsPct: 51,
-    investmentRatio: { ratio_pct: 15.5, invested_this_month: 15000, income_this_month: 96500 },
+    left: 37400, income: 96500, expenses: 47100, invested: 12000, savingsPct: 51,
     trend: [{ month: 'Oct', income: 96500, expenses: 72800 }, { month: 'Nov', income: 96500, expenses: 47100 }],
     free: { income: 96500, totalBudgeted: 54000, goalMonthly: 10800, pool: 31700, unbudgetedSpent: 13300, remaining: 18400, usedPct: 42 },
     dailyBurn: 2140, daysLeft: 8, daysInMonth: 30,
@@ -46,7 +45,7 @@ beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
 describe('MobileHome', () => {
     it('shows the sections in the approved order: cards, brief, needs attention, budgets, activity', () => {
         render(<MobileHome {...props()} />);
-        const order = ['Net this month', 'Brief', 'Needs attention', 'Budgets', 'Activity']
+        const order = ['Left this month', 'Brief', 'Needs attention', 'Budgets', 'Activity']
             .map(t => screen.getAllByText(t)[0]);
         for (let i = 1; i < order.length; i++) {
             expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -88,7 +87,7 @@ describe('MobileHome', () => {
 
     it('hides free to spend, the brief and notices for a past month', () => {
         render(<MobileHome {...props({ isCurrentMonth: false, month: 9, brief: null })} />);
-        expect(screen.getByText('Net in September')).toBeInTheDocument();
+        expect(screen.getByText('Left in September')).toBeInTheDocument();
         expect(screen.queryByText('Free to spend')).toBeNull();
         expect(screen.queryByText('Needs attention')).toBeNull();
     });

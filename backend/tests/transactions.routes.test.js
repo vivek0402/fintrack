@@ -963,3 +963,41 @@ describe('DELETE /api/transactions/:id — card payment pairs', () => {
     });
 });
 
+
+describe('POST /api/transactions — which entries get the default bank', () => {
+    afterEach(() => { pool.query.mockReset(); pool.connect.mockReset(); });
+
+    const post = async (body) => {
+        pool.query.mockImplementation((sql) => {
+            if (/INSERT INTO transactions/.test(sql)) return Promise.resolve({ rows: [{ id: 't1', date: '2026-06-01' }] });
+            if (/is_default = TRUE/.test(sql)) return Promise.resolve({ rows: [{ id: 7 }] });
+            if (/FROM credit_cards/.test(sql)) return Promise.resolve({ rows: [{ id: 5 }] });
+            return Promise.resolve({ rows: [] });
+        });
+        const res = await request(buildApp()).post('/api/transactions')
+            .send({ type: 'expense', amount: 100, description: 'x', date: '2026-06-01', ...body });
+        expect(res.status).toBe(201);
+        return res.body.transaction;
+    };
+
+    test.each([
+        ['cash', { payment_method: 'Cash', account_id: null }],
+        ['wallet', { payment_method: 'Wallet', account_id: null }],
+        ['credit card', { payment_method: 'Credit Card', credit_card_id: 5, account_id: null }],
+    ])('%s spending is not charged to a bank', async (_name, body) => {
+        expect((await post(body)).account_id).toBeUndefined();
+    });
+
+    test.each([
+        ['UPI saved before the accounts loaded', { payment_method: 'UPI', account_id: null }],
+        ['SMS import, no method or account', { source: 'sms' }],
+        ['cash income', { type: 'income', account_id: null }],
+    ])('%s still goes to the default bank', async (_name, body) => {
+        expect((await post(body)).account_id).toBe(7);
+    });
+
+    test('holding details on an income entry are ignored, not recorded as a purchase', async () => {
+        await post({ type: 'income', investment_details: { type: 'stock', name: 'Reliance', units: 5, price_per_unit: 1000 } });
+        expect(pool.connect).not.toHaveBeenCalled();
+    });
+});

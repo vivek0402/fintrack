@@ -33,12 +33,24 @@ router.get('/summary', async (req, res) => {
             [req.user.id, m, y]
         );
 
+        // Invested money is neither spending nor still available, so it is its own figure.
+        const investedRes = await pool.query(
+            `SELECT COALESCE(SUM(t.amount),0) AS total
+       FROM transactions t JOIN categories c ON t.category_id = c.id
+       WHERE t.user_id=$1 AND t.type='expense' AND c.is_investment_category = true
+       AND t.personal_loan_id IS NULL
+       AND NOT (COALESCE(t.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])
+       AND EXTRACT(MONTH FROM t.date)=$2 AND EXTRACT(YEAR FROM t.date)=$3`,
+            [req.user.id, m, y]
+        );
+
+        const totalInvested = parseFloat(investedRes.rows[0]?.total || 0);
         const totalIncome = parseFloat(incomeRes.rows[0].total);
         const balance = totalIncome - totalExpense;
         const savingsRate = totalIncome > 0 ? ((balance / totalIncome) * 100).toFixed(1) : 0;
 
         res.json({
-            summary: { total_income: totalIncome, total_expenses: totalExpense, balance, savings_rate: parseFloat(savingsRate), month: m, year: y },
+            summary: { total_income: totalIncome, total_expenses: totalExpense, total_invested: totalInvested, balance, savings_rate: parseFloat(savingsRate), month: m, year: y },
             category_breakdown: categoryRes.rows
         });
     } catch (err) {
@@ -303,14 +315,18 @@ router.get('/investment-ratio', async (req, res) => {
             pool.query(
                 `SELECT COALESCE(SUM(amount), 0) AS total FROM transactions
                  WHERE user_id = $1 AND type = 'income'
-                 AND date >= date_trunc('month', CURRENT_DATE)`,
+                 AND date >= date_trunc('month', CURRENT_DATE)
+                 AND ${nonSpendingExclusionSQL('transactions')}`,
                 [req.user.id]
             ),
             pool.query(
-                `SELECT COALESCE(SUM(it.units * it.price_per_unit), 0) AS total
-                 FROM investment_transactions it
-                 WHERE it.user_id = $1 AND it.transaction_type = 'buy'
-                 AND it.transaction_date >= date_trunc('month', CURRENT_DATE)`,
+                // The transactions themselves, not the holdings ledger: an entry
+                // without unit details counts, and a deleted one stops counting.
+                `SELECT COALESCE(SUM(t.amount), 0) AS total
+                 FROM transactions t JOIN categories c ON c.id = t.category_id
+                 WHERE t.user_id = $1 AND t.type = 'expense' AND c.is_investment_category = true
+                 AND t.date >= date_trunc('month', CURRENT_DATE)
+                 AND t.date < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'`,
                 [req.user.id]
             ),
         ]);

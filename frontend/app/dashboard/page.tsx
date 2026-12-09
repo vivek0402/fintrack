@@ -16,7 +16,8 @@ import { toast } from '@/store/toastStore';
 import { loadErrorMessage } from '@/lib/loadErrorMessage';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Card } from '@/components/ui/Card';
-import { CardHeader, TextAction, Rows, NoticeRow, Stat, StatusDot, type Tone } from '@/components/ui/CardParts';
+import { CardHeader, TextAction, Rows, NoticeRow, Stat, StatusDot, type Tone, TONE_TEXT } from '@/components/ui/CardParts';
+import { Keyed, MoneySplitBar, SPLIT_COLORS } from '@/components/ui/MoneySplit';
 import { type, truncate } from '@/lib/typography';
 import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { PullToRefreshIndicator } from '@/components/ui/PullToRefreshIndicator';
@@ -165,7 +166,7 @@ function BezierSparkline({ data, incColor, expColor }: {
                     );
                 })}
             </div>
-            {/* No legend here: the in / out line beside the net figure carries it. */}
+            {/* No legend here: the In and Spent keys below carry it. */}
         </div>
     );
 }
@@ -294,7 +295,9 @@ export default function DashboardPage() {
     // re-rendering this page on every frame.
     const heroIncome   = Number(summary?.total_income   ?? 0);
     const heroExpenses = Number(summary?.total_expenses ?? 0);
-    const heroNet      = heroIncome - heroExpenses;
+    const heroInvested = Number(summary?.total_invested ?? 0);
+    const heroLeft     = heroIncome - heroExpenses - heroInvested;
+    const ofIncome = (n: number) => (heroIncome > 0 ? `${Math.round((n / heroIncome) * 100)}% of income` : 'No income yet');
 
     const hour     = new Date().getHours();
     const greeting = `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${user?.full_name?.split(' ')[0] ?? 'there'}`;
@@ -691,32 +694,13 @@ export default function DashboardPage() {
     // ── Stat strip under the net figure ───────────────────────────────────────
     const dailyIncome = heroIncome > 0 ? heroIncome / daysInMonth : 0;
     const loadingValue = <Skeleton width="70%" height={22} borderRadius={4} />;
-    const stats: { label: string; value: ReactNode; sub: ReactNode; tone?: Tone }[] = [
-        {
-            label: 'Savings rate',
-            value: `${savingsPct}%`,
-            sub: savingsPct >= 20 ? 'Good' : savingsPct >= 10 ? 'Fair' : 'Needs work',
-            tone: savingsPct >= 20 ? 'good' : savingsPct >= 10 ? 'caution' : 'bad',
-        },
-        {
-            label: 'Invested',
-            value: !investmentRatio || investmentRatio.income_this_month === 0 ? '—' : `${Math.round(investmentRatio.ratio_pct)}%`,
-            sub: investmentRatio ? `${fmt(investmentRatio.invested_this_month)} of income` : 'No investment data',
-        },
-        {
-            label: 'Health score',
-            value: healthScoreTeaser ? String(healthScoreTeaser.score) : '—',
-            sub: healthScoreTeaser
-                ? <TextAction onClick={() => setHealthDetailsOpen(v => !v)}>{healthDetailsOpen ? 'Hide details' : `${healthScoreTeaser.label} · see why`}</TextAction>
-                : 'Add transactions to see it',
-        },
-        {
-            label: 'Days left',
-            value: `${daysLeft}`,
-            sub: isCurrentMonth ? `of ${daysInMonth}` : 'Month ended',
-            tone: 'neutral',
-        },
+    // In, spent, invested: with "Left" above, the four figures add up.
+    const stats: { label: string; color: string; value: ReactNode; sub: ReactNode }[] = [
+        { label: 'In', color: SPLIT_COLORS.in, value: <CountUp value={heroIncome} format={fmt} />, sub: 'Income' },
+        { label: 'Spent', color: SPLIT_COLORS.spent, value: <CountUp value={heroExpenses} format={fmt} />, sub: ofIncome(heroExpenses) },
+        { label: 'Invested', color: SPLIT_COLORS.invested, value: <CountUp value={heroInvested} format={fmt} />, sub: ofIncome(heroInvested) },
     ];
+    const savingsTone: Tone = savingsPct >= 20 ? 'good' : savingsPct >= 10 ? 'caution' : 'bad';
 
     // The daily spend sentence for the Spending card (it used to be a stat).
     const dailySentence = dailyBurn > 0
@@ -776,11 +760,11 @@ export default function DashboardPage() {
                         onPickMonth={(m, y) => { setSelMonth(m); setSelYear(y); }}
                         greeting={greeting}
                         loading={dataLoading}
-                        net={heroNet}
+                        left={heroLeft}
                         income={heroIncome}
                         expenses={heroExpenses}
+                        invested={heroInvested}
                         savingsPct={savingsPct}
-                        investmentRatio={investmentRatio}
                         trend={sparklineData}
                         free={guiltFreeData}
                         dailyBurn={dailyBurn}
@@ -824,29 +808,19 @@ export default function DashboardPage() {
                 <div className="dash-grid">
                     <div className="dash-col">
 
-                        {/* ── NET: the page's one display figure, the 6-month trend, four stats ── */}
+                        {/* ── LEFT: the page's one display figure, the 6-month trend, where income went ── */}
                         <Card className="dash-o1">
                             <div className="dash-net">
                                 <div>
-                                    <p style={{ ...type.label, margin: 0 }}>{isCurrentMonth ? 'Net this month' : `Net in ${MONTH_NAMES[month]}`}</p>
+                                    <p style={{ ...type.label, margin: 0 }}>{isCurrentMonth ? 'Left this month' : `Left in ${MONTH_NAMES[month]}`}</p>
                                     {dataLoading ? (
                                         <Skeleton width="220px" height={40} borderRadius={6} style={{ margin: '6px 0 10px' }} />
                                     ) : (
-                                        <p className="type-display" style={{ ...type.display, margin: '6px 0 10px', color: heroNet >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)', animation: 'numberReveal 400ms cubic-bezier(0.22,1,0.36,1) both' }}>
-                                            <CountUp value={heroNet} format={n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n))} />
+                                        <p className="type-display" style={{ ...type.display, margin: '6px 0 10px', color: heroLeft >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)', animation: 'numberReveal 400ms cubic-bezier(0.22,1,0.36,1) both' }}>
+                                            <CountUp value={heroLeft} format={n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n))} />
                                         </p>
                                     )}
-                                    {/* Doubles as the chart's legend. */}
-                                    <p style={{ ...type.numSmall, margin: 0, display: 'flex', flexWrap: 'wrap', gap: '4px var(--space-4)' }}>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <span aria-hidden="true" style={{ width: 8, height: 2, borderRadius: 1, background: 'var(--color-inc)' }} />
-                                            <span><CountUp value={heroIncome} format={fmt} /> in</span>
-                                        </span>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <span aria-hidden="true" style={{ width: 8, height: 2, borderRadius: 1, background: 'var(--color-exp)' }} />
-                                            <span><CountUp value={heroExpenses} format={fmt} /> out</span>
-                                        </span>
-                                    </p>
+                                    {!dataLoading && <MoneySplitBar income={heroIncome} spent={heroExpenses} invested={heroInvested} currency={user?.currency} />}
                                 </div>
                                 <div style={{ minWidth: 0 }}>
                                     {dataLoading
@@ -854,10 +828,18 @@ export default function DashboardPage() {
                                         : <BezierSparkline data={sparklineData} incColor={incColor} expColor={expColor} />}
                                 </div>
                             </div>
-                            <div className="dash-stats">
+                            <div className="dash-stats" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
                                 {stats.map(s => (
-                                    <Stat key={s.label} className="dash-stat" label={s.label} value={dataLoading ? loadingValue : s.value} sub={s.sub} subTone={s.tone} />
+                                    <Stat key={s.label} className="dash-stat" label={<Keyed color={s.color}>{s.label}</Keyed>} value={dataLoading ? loadingValue : s.value} sub={s.sub} />
                                 ))}
+                            </div>
+                            <div style={{ ...type.meta, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px var(--space-2)', marginTop: 'var(--space-4)', paddingTop: 'var(--space-3)', borderTop: '1px solid var(--glass-border)' }}>
+                                <span>Savings rate <span style={{ ...type.numSmall, color: TONE_TEXT[savingsTone] }}>{savingsPct}%</span></span>
+                                <span aria-hidden="true">·</span>
+                                <span>Health score <span style={type.numSmall}>{healthScoreTeaser ? healthScoreTeaser.score : '—'}</span></span>
+                                {healthScoreTeaser && <TextAction onClick={() => setHealthDetailsOpen(v => !v)}>{healthDetailsOpen ? 'Hide details' : `${healthScoreTeaser.label} · see why`}</TextAction>}
+                                <span aria-hidden="true">·</span>
+                                <span>{isCurrentMonth ? `${daysLeft} days left` : 'Month ended'}</span>
                             </div>
                         </Card>
 

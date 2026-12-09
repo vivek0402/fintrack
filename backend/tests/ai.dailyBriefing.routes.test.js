@@ -154,3 +154,23 @@ describe('unchanged-points cache skip (comparisons/risk-flag fields included)', 
         expect(res2.body.narrative).toBe(res1.body.narrative);
     });
 });
+
+describe('daily brief spending figures', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        pool.connect.mockResolvedValue(mockClient);
+        pool.query.mockResolvedValue({ rows: [] });
+        mockClient.query.mockImplementation((sql) => Promise.resolve(
+            /INSERT INTO daily_briefings/i.test(sql) ? { rows: [{ id: 'brief-1' }] } : { rows: [] }
+        ));
+    });
+
+    test('leaves investments out of every spending query, like the app totals do', async () => {
+        await request(buildApp()).post('/api/ai/briefing/daily/generate');
+
+        const spendSql = pool.query.mock.calls.map(([sql]) => sql)
+            .filter(sql => /FROM transactions/i.test(sql) && /type\s*=\s*'expense'/i.test(sql));
+        expect(spendSql.length).toBeGreaterThanOrEqual(8);
+        for (const sql of spendSql) expect(sql).toMatch(/is_investment_category/);
+    });
+});

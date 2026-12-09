@@ -213,3 +213,36 @@ describe('route surface', () => {
         }
     });
 });
+
+describe('GET /api/analytics/investment-ratio', () => {
+    test('counts investment-category expenses, not the holdings ledger', async () => {
+        pool.query
+            .mockResolvedValueOnce({ rows: [{ total: '80000' }] })
+            .mockResolvedValueOnce({ rows: [{ total: '12000' }] });
+
+        const res = await request(app).get('/api/analytics/investment-ratio');
+
+        expect(res.body).toEqual({ invested_this_month: 12000, income_this_month: 80000, ratio_pct: 15 });
+        const [incomeSql] = pool.query.mock.calls[0];
+        const [investedSql] = pool.query.mock.calls[1];
+        expect(incomeSql).toMatch(/'transfer'/);
+        expect(investedSql).toMatch(/FROM transactions/);
+        expect(investedSql).toMatch(/is_investment_category/);
+        expect(investedSql).not.toMatch(/investment_transactions/);
+    });
+});
+
+describe('GET /api/analytics/summary — invested', () => {
+    test('reports invested money separately, leaving balance and savings rate as they were', async () => {
+        pool.query.mockImplementation((sql) => Promise.resolve(
+            /SUM\(t\.amount\),0\) AS total[\s\S]*is_investment_category = true/.test(sql) && !/GROUP BY/.test(sql) ? { rows: [{ total: '12000' }] }
+                : /type='income'/.test(sql) ? { rows: [{ total: '80000' }] }
+                    : /GROUP BY/.test(sql) ? { rows: [] }
+                        : { rows: [{ total: '18500' }] }
+        ));
+
+        const res = await request(app).get('/api/analytics/summary?month=12&year=2026');
+
+        expect(res.body.summary).toMatchObject({ total_income: 80000, total_expenses: 18500, total_invested: 12000, balance: 61500, savings_rate: 76.9 });
+    });
+});

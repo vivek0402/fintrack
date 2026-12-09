@@ -99,6 +99,7 @@ export interface BankAccount {
 export interface MonthSummary {
     total_income: number;
     total_expenses: number;
+    total_invested?: number;
     balance: number;
     savings_rate: number;
     month: number;

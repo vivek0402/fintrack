@@ -248,7 +248,7 @@ export function transactionMatchesParams(tx: Pick<Transaction, 'date' | 'credit_
     return true;
 }
 
-type CategoryLike = { id: string | number; name: string; icon?: string | null; color?: string | null };
+type CategoryLike = { id: string | number; name: string; icon?: string | null; color?: string | null; is_investment_category?: boolean | null };
 
 /**
  * Put a just-saved transaction (the server's response row) into every cached
@@ -259,7 +259,7 @@ type CategoryLike = { id: string | number; name: string; icon?: string | null; c
 export function upsertTransactionInCache(qc: QueryClient, saved: Transaction, categories: CategoryLike[] = []) {
     const cat = categories.find(c => String(c.id) === String(saved.category_id));
     const row = cat
-        ? { ...saved, category_name: cat.name, category_icon: cat.icon ?? null, category_color: cat.color ?? null }
+        ? { ...saved, category_name: cat.name, category_icon: cat.icon ?? null, category_color: cat.color ?? null, is_investment_category: !!cat.is_investment_category }
         : saved;
     for (const [key, list] of qc.getQueriesData<Transaction[]>({ queryKey: ['transactions'] })) {
         if (!Array.isArray(list)) continue;

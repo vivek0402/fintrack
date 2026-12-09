@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithQuery as render, createTestQueryClient } from '@/lib/test-utils';
 import { TransactionModal } from './TransactionModal';
-import { transactionsAPI, creditCardsAPI, accountsAPI } from '@/lib/api';
+import { invalidateCategories } from '@/hooks/useCategories';
+import { transactionsAPI, creditCardsAPI, accountsAPI, categoriesAPI } from '@/lib/api';
 
 // Integration coverage for the highest-traffic write path in the app. The
 // primitives are unit-tested elsewhere; what matters here is the composed
@@ -611,5 +612,46 @@ describe('faster to fill', () => {
         open();
         await waitFor(() => expect(document.activeElement).toBe(amountField()));
         expect(screen.getByRole('button', { name: 'Close' })).toHaveTextContent('Close');
+    });
+});
+
+describe('investment entries', () => {
+    const investments = { data: { categories: [{ id: 'inv', name: 'Investments', color: '#0f0', icon: '📈', is_investment_category: true }] } };
+
+    it('offers holding details on an expense', async () => {
+        invalidateCategories();
+        vi.mocked(categoriesAPI.getAll).mockResolvedValueOnce(investments as never);
+        open({ prefill: { type: 'expense', category: 'Investments' } });
+        expect(await screen.findByText('Track it as an investment')).toBeTruthy();
+    });
+
+    it('does not offer them on income, so money coming back is not recorded as a purchase', async () => {
+        invalidateCategories();
+        vi.mocked(categoriesAPI.getAll).mockResolvedValueOnce(investments as never);
+        open({ prefill: { type: 'income', category: 'Investments' } });
+        await waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.closest('form')?.textContent).toContain('Investments'));
+        expect(screen.queryByText('Track it as an investment')).toBeNull();
+    });
+});
+
+describe('entry dated before the bank balance date', () => {
+    const withBalanceDate = (balance_as_of: string | null) =>
+        vi.mocked(accountsAPI.getAll).mockResolvedValueOnce({ data: { accounts: [{ id: 1, name: 'HDFC', is_default: true, balance_as_of }] } } as never);
+
+    it('says the bank balance will not change', async () => {
+        withBalanceDate('2999-01-05T00:00:00.000Z');
+        open();
+        const note = await screen.findByTestId('balance-date-note');
+        expect(note.textContent).toContain('HDFC');
+        expect(note.textContent).toContain('won’t change');
+    });
+
+    it('stays quiet when the entry is on or after that date', async () => {
+        withBalanceDate('2000-01-01');
+        open();
+        await fillBasics();
+        await waitFor(() => expect(accountsAPI.getAll).toHaveBeenCalled());
+        await new Promise(r => setTimeout(r, 50));
+        expect(screen.queryByTestId('balance-date-note')).toBeNull();
     });
 });

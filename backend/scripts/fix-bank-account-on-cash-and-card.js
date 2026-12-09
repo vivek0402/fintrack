@@ -24,6 +24,8 @@
 //     transfer / credit_card_payment): those name their account on purpose
 //   - NOT a goal contribution or personal-loan leg: those move money between
 //     the user's own pots, where the account can be deliberate
+//   - NOT an SMS import: it sends no payment method, so it is stored as 'Cash'
+//     although the debit came from the bank
 // Income is never touched (the form always sent income without a payment
 // method, so the server stored 'Cash' -- the account there is real).
 //
@@ -47,6 +49,7 @@ const CANDIDATES_SQL = `
       AND NOT (COALESCE(t.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])
       AND t.goal_id IS NULL
       AND t.personal_loan_id IS NULL
+      AND t.source IS DISTINCT FROM 'sms'
       AND ($2::uuid IS NULL OR t.user_id = $2)
     ORDER BY t.user_id, t.account_id, t.date`;
 

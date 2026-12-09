@@ -119,7 +119,7 @@ export function NoticeRow({ tone = 'neutral', title, sub, children }: {
 
 /** Label, figure, one line of context. Lay several out in a `.dash-stats` style strip. */
 export function Stat({ label, value, sub, subTone = 'neutral', className }: {
-    label: string;
+    label: React.ReactNode;
     value: React.ReactNode;
     sub?: React.ReactNode;
     subTone?: Tone;

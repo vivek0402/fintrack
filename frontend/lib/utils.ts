@@ -17,6 +17,13 @@ export function isNonSavingsExpense(tx: { type: string; is_investment_category?:
     return true;
 }
 
+// Money moved into investments: not spending, but no longer available either.
+export function isInvestment(tx: { type: string; is_investment_category?: boolean | null; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
+    if (tx.type !== 'expense' || !tx.is_investment_category || tx.personal_loan_id) return false;
+    const tags = tx.tags || [];
+    return !tags.includes('transfer') && !tags.includes('credit_card_payment');
+}
+
 export function isRealIncome(tx: { type: string; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
     if (tx.type !== 'income') return false;
     if (tx.personal_loan_id) return false;

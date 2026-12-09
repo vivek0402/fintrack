@@ -582,7 +582,8 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
     // Ordering, grouping and search all live in CategoryPickerDialog now.
     const safeCats = categories || [];
     const selectedCat = safeCats.find(c => String(c.id) === form.category_id);
-    const isInvestmentCategory = !isTransfer && !!selectedCat?.is_investment_category;
+    // Expense only: holding details describe a purchase, not money coming back.
+    const isInvestmentCategory = form.type === 'expense' && !!selectedCat?.is_investment_category;
     // EMI conversion only makes sense for a new expense being charged to a
     // specific card -- not for editing an existing transaction, matching how
     // the investment section above also excludes isEditing.
@@ -866,6 +867,16 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
         );
     })() : null;
 
+    // A balance "as of" a date already includes everything before it, so such an
+    // entry leaves the bank figure alone. Say so rather than let it look broken.
+    const bankAccount = accounts.find(a => a.id === form.account_id);
+    const balanceDate = String(bankAccount?.balance_as_of ?? '').split('T')[0];
+    const balanceDateNote = (!isTransfer && usesBankAccount(form.type, form.payment_method) && balanceDate && form.date < balanceDate) ? (
+        <p data-testid="balance-date-note" style={{ ...type.meta, margin: 0, color: 'var(--color-warn-text)' }}>
+            Dated before {bankAccount?.name}&apos;s balance date ({new Date(balanceDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}), so its balance won’t change.
+        </p>
+    ) : null;
+
     const showCardField = form.payment_method === 'Credit Card' && cards.length > 1;
 
     return (
@@ -896,6 +907,8 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                     {error && (
                         <p role="alert" style={{ ...type.meta, margin: 0, color: 'var(--color-exp-text)' }}>{error}</p>
                     )}
+                    {/* By the button, so it is seen without scrolling. */}
+                    {balanceDateNote}
                     <button type="submit" form="transaction-form" disabled={loading || !submitReady}
                         onClick={() => { addAnotherRef.current = false; }}
                         style={{

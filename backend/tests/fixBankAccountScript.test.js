@@ -32,6 +32,7 @@ describe('fix-bank-account-on-cash-and-card', () => {
         expect(CANDIDATES_SQL).toContain("ARRAY['transfer','credit_card_payment']");
         expect(CANDIDATES_SQL).toContain('t.goal_id IS NULL');
         expect(CANDIDATES_SQL).toContain('t.personal_loan_id IS NULL');
+        expect(CANDIDATES_SQL).toContain("t.source IS DISTINCT FROM 'sms'");
     });
 
     test('--apply rolls back unless exactly the planned rows change', async () => {

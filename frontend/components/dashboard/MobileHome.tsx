@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, type Tone, TONE_TEXT } from '@/components/ui/CardParts';
+import { Keyed, MoneySplitBar, SPLIT_COLORS } from '@/components/ui/MoneySplit';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -46,11 +47,11 @@ export interface MobileHomeProps {
     onPickMonth: (month: number, year: number) => void;
     greeting: string;
     loading: boolean;
-    net: number;
+    left: number;
     income: number;
     expenses: number;
     savingsPct: number;
-    investmentRatio: { ratio_pct: number; invested_this_month: number; income_this_month: number } | null;
+    invested: number;
     trend: TrendPoint[];
     free: FreeToSpend | null;
     dailyBurn: number;
@@ -108,34 +109,32 @@ export function MobileHome(p: MobileHomeProps) {
 
     const allowance = p.free ? perDayAllowance(p.free.remaining, p.daysLeft) : null;
     const weakest = p.health ? [...p.health.breakdown].sort((a, b) => a.pct - b.pct)[0] : null;
-    const investedPct = p.investmentRatio && p.investmentRatio.income_this_month > 0 ? Math.round(p.investmentRatio.ratio_pct) : null;
+    const investedPct = p.income > 0 ? Math.round((p.invested / p.income) * 100) : null;
 
     const cards: { key: string; label: string; onOpen: () => void; body: ReactNode }[] = [];
     cards.push({
-        key: 'net', label: p.isCurrentMonth ? 'Net this month' : `Net in ${MONTH_NAMES[p.month]}`, onOpen: () => setSheet('net'),
+        key: 'net', label: p.isCurrentMonth ? 'Left this month' : `Left in ${MONTH_NAMES[p.month]}`, onOpen: () => setSheet('net'),
         body: (
             <>
                 <div>
                     {p.loading ? <Skeleton width="60%" height={30} borderRadius={6} style={{ margin: '6px 0' }} /> : (
-                        <p style={{ ...type.figure, margin: '6px 0 4px', color: p.net >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)' }}>
-                            <CountUp value={p.net} format={n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n))} />
+                        <p style={{ ...type.figure, margin: '6px 0 8px', color: p.left >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)' }}>
+                            <CountUp value={p.left} format={n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n))} />
                         </p>
                     )}
-                    <p style={{ ...type.numSmall, margin: 0 }}>
-                        <span style={{ color: 'var(--color-inc-text)' }}>{fmt(p.income)} in</span> · {fmt(p.expenses)} out
-                    </p>
+                    <MoneySplitBar income={p.income} spent={p.expenses} invested={p.invested} height={6} />
                 </div>
-                <MiniLine values={p.trend.map(t => t.income - t.expenses)} color="var(--color-inc)" />
-                <div style={{ display: 'flex', gap: 'var(--space-6)' }}>
-                    <div>
-                        <p style={{ ...type.label, margin: 0 }}>Savings rate</p>
-                        <p style={{ ...type.num, margin: '2px 0 0', color: TONE_TEXT[savingsTone(p.savingsPct)] }}>{p.savingsPct}%</p>
-                    </div>
-                    <div>
-                        <p style={{ ...type.label, margin: 0 }}>Invested</p>
-                        <p style={{ ...type.num, margin: '2px 0 0' }}>{investedPct == null ? '—' : `${investedPct}%`}</p>
-                    </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 'var(--space-2)' }}>
+                    {([['In', p.income, SPLIT_COLORS.in], ['Spent', p.expenses, SPLIT_COLORS.spent], ['Invested', p.invested, SPLIT_COLORS.invested]] as const).map(([label, value, color]) => (
+                        <div key={label} style={{ minWidth: 0 }}>
+                            <p style={{ ...type.label, margin: 0 }}><Keyed color={color}>{label}</Keyed></p>
+                            <p style={{ ...type.num, margin: '2px 0 0' }}>{fmt(value)}</p>
+                        </div>
+                    ))}
                 </div>
+                <p style={{ ...type.meta, margin: 0 }}>
+                    Savings rate <span style={{ ...type.numSmall, color: TONE_TEXT[savingsTone(p.savingsPct)] }}>{p.savingsPct}%</span>
+                </p>
             </>
         ),
     });
@@ -376,10 +375,10 @@ export function MobileHome(p: MobileHomeProps) {
 
             <BottomSheet isOpen={sheet === 'net'} onClose={() => setSheet(null)} title="Last 6 months">
                 <NetTrend trend={p.trend} />
-                {investedPct != null && p.investmentRatio && (
+                {investedPct != null && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-3)', padding: 'var(--space-3) 0', borderTop: '1px solid var(--glass-border)' }}>
                         <span style={type.body}>Invested in {MONTH_NAMES[p.month]}</span>
-                        <span style={type.num}>{fmt(p.investmentRatio.invested_this_month)} · {investedPct}%</span>
+                        <span style={type.num}>{fmt(p.invested)} · {investedPct}%</span>
                     </div>
                 )}
             </BottomSheet>
@@ -494,7 +493,7 @@ function NetTrend({ trend }: { trend: TrendPoint[] }) {
 
     return (
         <div>
-            <p style={{ ...type.label, margin: 0 }}>Net in {t.month}</p>
+            <p style={{ ...type.label, margin: 0 }}>Saved in {t.month}</p>
             <p style={{ ...type.figure, margin: '4px 0', color: net >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)' }}>
                 {(net > 0 ? '+' : net < 0 ? '−' : '') + fmt(Math.abs(net))}
             </p>

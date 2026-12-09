@@ -1127,7 +1127,7 @@ async function getBriefingData(userId) {
         pool.query(
             `SELECT COALESCE(c.name, 'Uncategorized') AS category_name, COALESCE(SUM(t.amount),0) AS total
              FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
-             WHERE t.user_id=$1 AND t.type='expense' AND t.date >= $2
+             WHERE t.user_id=$1 AND t.type='expense' AND t.date >= $2 AND ${nonSpendingExclusionSQL('t')}
              GROUP BY category_name ORDER BY total DESC LIMIT 1`,
             [userId, monthStart]
         ),
@@ -1158,9 +1158,9 @@ async function getBriefingData(userId) {
             [userId]
         ),
         pool.query(
-            `SELECT COUNT(*) AS cnt, COALESCE(SUM(units * price_per_unit),0) AS total
-             FROM investment_transactions
-             WHERE user_id=$1 AND transaction_type='buy' AND transaction_date >= $2`,
+            `SELECT COUNT(*) AS cnt, COALESCE(SUM(t.amount),0) AS total
+             FROM transactions t JOIN categories c ON c.id = t.category_id
+             WHERE t.user_id=$1 AND t.type='expense' AND c.is_investment_category = true AND t.date >= $2`,
             [userId, weekAgo]
         ),
         pool.query(
@@ -1345,16 +1345,16 @@ async function getDailyBriefData(userId) {
         spendingSpike,
         forecastWarning,
     ] = await Promise.all([
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total, COUNT(*) AS cnt FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2`, [userId, yesterday]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total, COUNT(*) AS cnt FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, yesterday]),
         pool.query(`SELECT COALESCE(c.name,'Uncategorized') AS category_name, SUM(t.amount) AS total
                      FROM transactions t LEFT JOIN categories c ON t.category_id=c.id
-                     WHERE t.user_id=$1 AND t.type='expense' AND t.date=$2
+                     WHERE t.user_id=$1 AND t.type='expense' AND t.date=$2 AND ${nonSpendingExclusionSQL('t')}
                      GROUP BY category_name ORDER BY total DESC LIMIT 1`, [userId, yesterday]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total, COUNT(*) AS cnt FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2`, [userId, todayStr]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total, COUNT(*) AS cnt FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, todayStr]),
         pool.query(`SELECT COUNT(*) AS cnt, COALESCE(SUM(amount),0) AS total FROM recurring_transactions
                      WHERE user_id=$1 AND is_active=true AND next_due_date BETWEEN $2 AND $3`, [userId, todayStr, in2days]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date < $3`, [userId, monthStart, todayStr]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='income' AND date >= $2`, [userId, monthStart]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date < $3 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, monthStart, todayStr]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='income' AND date >= $2 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, monthStart]),
         // Any transaction type counts as "logged activity" for that day — a streak of
         // consistent tracking, not a streak of not spending (which would be gameable
         // by simply not logging real expenses).
@@ -1370,9 +1370,9 @@ async function getDailyBriefData(userId) {
              ORDER BY (priority = 1) DESC, priority ASC, detected_at ASC LIMIT 3`,
             [userId]
         ),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2`, [userId, sameWeekdayLastWeek]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date <= $3`, [userId, currentWeekStart, todayStr]),
-        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date < $3`, [userId, priorWeekStart, priorWeekEnd]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date=$2 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, sameWeekdayLastWeek]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date <= $3 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, currentWeekStart, todayStr]),
+        pool.query(`SELECT COALESCE(SUM(amount),0) AS total FROM transactions WHERE user_id=$1 AND type='expense' AND date >= $2 AND date < $3 AND ${nonSpendingExclusionSQL('transactions')}`, [userId, priorWeekStart, priorWeekEnd]),
         pool.query(
             `SELECT date_trunc('month', date) AS month, COALESCE(SUM(amount),0) AS total
              FROM transactions
@@ -1380,6 +1380,7 @@ async function getDailyBriefData(userId) {
                AND date >= (date_trunc('month', CURRENT_DATE) - INTERVAL '3 months')
                AND date <  date_trunc('month', CURRENT_DATE)
                AND EXTRACT(DAY FROM date) <= $2
+               AND ${nonSpendingExclusionSQL('transactions')}
              GROUP BY month`,
             [userId, dayOfMonth]
         ),

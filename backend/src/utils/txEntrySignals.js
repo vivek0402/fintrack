@@ -186,7 +186,7 @@ async function detectCategoryPace(pool, userId, { type, amount, category_id, dat
 async function detectAccountProjection(pool, userId, { type, amount, payment_method, account_id, date, exclude_id }) {
     if (type !== 'expense' || !account_id || payment_method === 'Credit Card') return null;
     const { rows } = await pool.query(
-        `SELECT a.name,
+        `SELECT a.name, a.balance_as_of::text AS balance_as_of,
                 COALESCE(a.starting_balance, 0)
                   + COALESCE(SUM(CASE WHEN t.type = 'income'  THEN t.amount ELSE 0 END), 0)
                   - COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS current_balance
@@ -199,6 +199,8 @@ async function detectAccountProjection(pool, userId, { type, amount, payment_met
         [userId, account_id, exclude_id || null]
     );
     if (!rows.length) return null;
+    // Dated before the balance date, this entry won't move the balance at all.
+    if (rows[0].balance_as_of && String(date).slice(0, 10) < rows[0].balance_as_of) return null;
     const after = parseFloat(rows[0].current_balance || 0) - amount;
     const { rows: dueRows } = await pool.query(
         `SELECT COUNT(*)::int AS n, COALESCE(SUM(amount), 0) AS total FROM recurring_transactions

@@ -23,10 +23,11 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { FetchErrorCard } from '@/components/ui/FetchErrorCard';
 import { PullToRefreshIndicator } from '@/components/ui/PullToRefreshIndicator';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { isNonSavingsExpense, isRealIncome, formatDate, fmt } from '@/lib/utils';
+import { isNonSavingsExpense, isInvestment, isRealIncome, formatDate, fmt } from '@/lib/utils';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Stat, TextAction } from '@/components/ui/CardParts';
+import { Keyed, SPLIT_COLORS } from '@/components/ui/MoneySplit';
 import { type } from '@/lib/typography';
 import { compareToPrevious } from '@/lib/periodCompare';
 import { toast } from '@/store/toastStore';
@@ -284,11 +285,12 @@ function TransactionsPageInner() {
 
     const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
 
-    const { totalIncome, totalExpense } = useMemo(() => ({
+    const { totalIncome, totalExpense, totalInvested } = useMemo(() => ({
+        totalInvested: filtered.filter(isInvestment).reduce((s, tx) => s + toAmount(tx.amount), 0),
         totalIncome:  filtered.filter(isRealIncome).reduce((s, tx) => s + toAmount(tx.amount), 0),
         totalExpense: filtered.filter(isNonSavingsExpense).reduce((s, tx) => s + toAmount(tx.amount), 0),
     }), [filtered]);
-    const netAmount    = totalIncome - totalExpense;
+    const leftAmount   = totalIncome - totalExpense - totalInvested;
     const visibleTransactions = sortedFiltered.slice(0, displayCount);
     const hasMore = sortedFiltered.length > displayCount;
 
@@ -313,14 +315,6 @@ function TransactionsPageInner() {
     const prevMonthName = selectedMonth === null ? '' : MONTH_NAMES[(selectedMonth === 1 ? 12 : selectedMonth - 1) - 1];
     const incomeCompare  = compareToPrevious(incomeDelta, prevMonthName);
     const expenseCompare = compareToPrevious(expenseDelta, prevMonthName);
-
-    const largestSpend = useMemo(() => {
-        let best: Transaction | null = null;
-        for (const tx of filtered) {
-            if (isNonSavingsExpense(tx) && (!best || toAmount(tx.amount) > toAmount(best.amount))) best = tx;
-        }
-        return best;
-    }, [filtered]);
 
     const txCount = filtered.length;
     const perDaySub = (() => {
@@ -439,23 +433,23 @@ function TransactionsPageInner() {
                     </Button>
                 </div>
 
-                {/* ── SUMMARY: net, then money in / out / count / largest ── */}
+                {/* ── SUMMARY: what is left, then in / spent / invested / count ── */}
                 <Card>
                     <p style={{ ...type.label, margin: 0 }}>
                         {filtersActive
-                            ? `Net for ${txCount} matching transaction${txCount === 1 ? '' : 's'}`
-                            : selectedMonth === null ? 'Net, all time' : `Net in ${MONTH_NAMES[selectedMonth - 1]}`}
+                            ? `Left from ${txCount} matching transaction${txCount === 1 ? '' : 's'}`
+                            : selectedMonth === null ? 'Left, all time' : `Left in ${MONTH_NAMES[selectedMonth - 1]}`}
                     </p>
-                    <p className="type-display" style={{ ...type.display, margin: '6px 0 0', color: netAmount >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)' }}>
-                        {netAmount >= 0 ? '+' : '−'}{fmt(Math.abs(netAmount))}
+                    <p className="type-display" style={{ ...type.display, margin: '6px 0 0', color: leftAmount >= 0 ? 'var(--text-primary)' : 'var(--color-exp-text)' }}>
+                        {leftAmount >= 0 ? '+' : '−'}{fmt(Math.abs(leftAmount))}
                     </p>
                     <div className="dash-stats">
-                        <Stat className="dash-stat" label="Money in" value={fmt(totalIncome)} sub={incomeCompare} />
-                        <Stat className="dash-stat" label="Money out" value={fmt(totalExpense)} sub={expenseCompare}
+                        <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.in}>In</Keyed>} value={fmt(totalIncome)} sub={incomeCompare} />
+                        <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.spent}>Spent</Keyed>} value={fmt(totalExpense)} sub={expenseCompare}
                             subTone={expenseDelta === null || Math.abs(expenseDelta) < 0.5 ? 'neutral' : expenseDelta < 0 ? 'good' : 'caution'} />
+                        <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.invested}>Invested</Keyed>} value={fmt(totalInvested)}
+                            sub={totalIncome > 0 ? `${Math.round((totalInvested / totalIncome) * 100)}% of income` : undefined} />
                         <Stat className="dash-stat" label="Transactions" value={txCount} sub={perDaySub} />
-                        <Stat className="dash-stat" label="Largest" value={largestSpend ? fmt(toAmount(largestSpend.amount)) : '—'}
-                            sub={largestSpend ? largestSpend.description : 'No spending'} />
                     </div>
                 </Card>
 

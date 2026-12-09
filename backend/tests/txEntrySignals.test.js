@@ -278,3 +278,14 @@ describe('collectEntrySignals', () => {
         expect(out.map(s => s.kind)).toEqual(['duplicate', 'split_hint']);
     });
 });
+
+describe('account projection and the balance date', () => {
+    test('says nothing for an entry dated before it, since the balance will not move', async () => {
+        const { collectEntrySignals } = require('../src/utils/txEntrySignals');
+        const pool = { query: jest.fn(async (sql) => (/FROM bank_accounts/.test(sql)
+            ? { rows: [{ name: 'HDFC', current_balance: '100000', balance_as_of: '2026-12-05' }] }
+            : { rows: [] })) };
+        const signals = await collectEntrySignals(pool, 'u1', { type: 'expense', amount: 700, description: '', date: '2026-12-03', account_id: 1, payment_method: 'UPI' });
+        expect(signals.filter(s => s.kind.startsWith('account_'))).toEqual([]);
+    });
+});
