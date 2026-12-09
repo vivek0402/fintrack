@@ -63,7 +63,6 @@ test('chat leaves sales out of monthly income and names them as taken out', asyn
     await request(app).post('/api/ai/chat').send({ message: 'hi' });
 
     const summary = sqls().find(s => /month_label/.test(s));
-    expect(summary).toMatch(/t\.type = 'expense' OR \(/);
     expect(summary).toMatch(EXCLUDED);
     const prompt = aiComplete.mock.calls[0][1][0].content;
     expect(prompt).toMatch(/taken out of investments \| Investments \| ₹5000/);

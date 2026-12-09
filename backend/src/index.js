@@ -438,7 +438,8 @@ cron.schedule('0 9 * * 0', runExclusive(pool, 'weekly-spending-summary', async (
                 const { rows } = await pool.query(
                     `SELECT COALESCE(SUM(amount),0) AS total
                      FROM transactions
-                     WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3`,
+                     WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3
+                     AND ${nonSpendingExclusionSQL('transactions')}`,
                     [user_id, weekStart, today]
                 );
                 const total = parseFloat(rows[0]?.total || 0);
@@ -593,12 +594,14 @@ cron.schedule('0 10 15 * *', runExclusive(pool, 'mid-month-comparison', async ()
                 const [{ rows: [thisRow] }, { rows: [lastRow] }, { rows: [incomeRow] }] = await Promise.all([
                     pool.query(
                         `SELECT COALESCE(SUM(amount),0) AS total FROM transactions
-                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3`,
+                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3
+                         AND ${nonSpendingExclusionSQL('transactions')}`,
                         [user_id, monthStart, today]
                     ),
                     pool.query(
                         `SELECT COALESCE(SUM(amount),0) AS total FROM transactions
-                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3`,
+                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3
+                         AND ${nonSpendingExclusionSQL('transactions')}`,
                         [user_id, lastMonthStart, lastMonthSameDay]
                     ),
                     pool.query(
@@ -1053,12 +1056,14 @@ cron.schedule('0 20 * * 0', runExclusive(pool, 'weekend-spend-spike', async () =
                 const [{ rows: [wknd] }, { rows: [wkday] }] = await Promise.all([
                     pool.query(
                         `SELECT COALESCE(SUM(amount),0) AS total FROM transactions
-                         WHERE user_id=$1 AND type='expense' AND date IN ($2,$3)`,
+                         WHERE user_id=$1 AND type='expense' AND date IN ($2,$3)
+                         AND ${nonSpendingExclusionSQL('transactions')}`,
                         [user_id, saturday, sunday]
                     ),
                     pool.query(
                         `SELECT COALESCE(SUM(amount),0)/5.0 AS daily_avg FROM transactions
-                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3`,
+                         WHERE user_id=$1 AND type='expense' AND date BETWEEN $2 AND $3
+                         AND ${nonSpendingExclusionSQL('transactions')}`,
                         [user_id, monday, saturday]
                     ),
                 ]);
@@ -1102,6 +1107,7 @@ cron.schedule('0 7 * * 0', runExclusive(pool, 'day-of-week-patterns', async () =
                        FROM transactions
                        WHERE user_id=$1 AND type='expense'
                          AND date >= $2
+                         AND ${nonSpendingExclusionSQL('transactions')}
                        GROUP BY date
                      ) daily
                      GROUP BY dow

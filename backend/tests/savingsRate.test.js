@@ -1,4 +1,4 @@
-const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL } = require('../src/utils/savingsRate');
+const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL, netInvestedAmount } = require('../src/utils/savingsRate');
 
 // These two predicates decide what counts as real spending and real income, and
 // therefore what the user's savings rate is. They are hand-mirrored in
@@ -143,5 +143,25 @@ describe('cross-stack parity with frontend/lib/utils.ts', () => {
         // the two in step -- so the note itself is part of the contract.
         const src = fs.readFileSync(frontendUtils, 'utf8');
         expect(src).toMatch(/savingsRate\.js/);
+    });
+});
+
+// JS mirror of netInvestedSumSQL over investmentFlowSQL.
+describe('netInvestedAmount', () => {
+    const inv = (type, amount, over = {}) => ({ type, amount, is_investment_category: true, ...over });
+
+    it('is purchases minus sales, and can be negative', () => {
+        expect(netInvestedAmount([inv('expense', '500'), inv('income', '200')])).toBe(300);
+        expect(netInvestedAmount([inv('income', '200')])).toBe(-200);
+    });
+
+    it('ignores other categories, personal loans and transfers, but not a goal link', () => {
+        expect(netInvestedAmount([
+            inv('expense', '10', { is_investment_category: false }),
+            inv('expense', '20', { personal_loan_id: 'l1' }),
+            inv('expense', '30', { tags: ['transfer'] }),
+            inv('expense', '40', { tags: ['credit_card_payment'] }),
+            inv('expense', '50', { goal_id: 'g1' }),
+        ])).toBe(50);
     });
 });

@@ -18,6 +18,16 @@ const investmentFlowSQL = (alias = 't') => `c.is_investment_category = true
     AND ${alias}.personal_loan_id IS NULL
     AND NOT (COALESCE(${alias}.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])`;
 
+// JS mirror of netInvestedSumSQL over investmentFlowSQL, for fetched rows.
+function netInvestedAmount(rows) {
+    return rows.reduce((sum, tx) => {
+        const tags = tx.tags || [];
+        if (!tx.is_investment_category || tx.personal_loan_id
+            || tags.includes('transfer') || tags.includes('credit_card_payment')) return sum;
+        return sum + (tx.type === 'expense' ? 1 : -1) * parseFloat(tx.amount);
+    }, 0);
+}
+
 // JS-side mirror for code paths that fetch full transaction rows and reduce
 // in JS instead of aggregating in SQL. Requires the row to include
 // `is_investment_category` (join categories and select it) alongside the
@@ -43,4 +53,4 @@ function isRealIncome(tx) {
     return true;
 }
 
-module.exports = { nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL, isNonSavingsExpense, isRealIncome };
+module.exports = { nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL, netInvestedAmount, isNonSavingsExpense, isRealIncome };

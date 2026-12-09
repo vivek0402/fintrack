@@ -10,7 +10,7 @@ const { getCached, setCached } = require('../utils/aiCache');
 const { isPositiveNumber, isValidDateString } = require('../utils/validation');
 const { validateHealthScoreInput, healthReportFingerprint, shapeHealthReport } = require('../utils/healthReport');
 const { detectSpendingSpike, detectForecastWarning } = require('./opportunities');
-const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL } = require('../utils/savingsRate');
+const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL, netInvestedAmount, netInvestedSumSQL, investmentFlowSQL } = require('../utils/savingsRate');
 const { istDateStr: dateStr, istMonthYear, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, mondayOf } = require('../utils/istDate');
 
 const upload = multer({
@@ -99,10 +99,11 @@ router.post('/afford', authMiddleware, async (req, res) => {
         const totalIncome = transactions.filter(isRealIncome).reduce((s, t) => s + parseFloat(t.amount), 0);
         const totalExpenses = transactions.filter(isNonSavingsExpense).reduce((s, t) => s + parseFloat(t.amount), 0);
         const savingsRate = totalIncome > 0 ? ((totalIncome - totalExpenses) / totalIncome * 100).toFixed(1) : 0;
+        const netInvested = netInvestedAmount(transactions);
 
         const context = JSON.stringify({
-            totalIncome, totalExpenses, savingsRate,
-            balance: totalIncome - totalExpenses,
+            totalIncome, totalExpenses, netInvested, savingsRate,
+            balance: totalIncome - totalExpenses - netInvested,
             budgets: budgetRes.rows.map(b => ({ category: b.category_name, budgeted: parseFloat(b.amount) })),
             goals: goalRes.rows.map(g => ({ name: g.name, target: parseFloat(g.target_amount), saved: parseFloat(g.saved_amount), deadline: g.deadline })),
         });
@@ -111,6 +112,7 @@ router.post('/afford', authMiddleware, async (req, res) => {
             role: 'user',
             content: `The user is asking: "${query}"
 Based on their financial data below, give a direct yes/no recommendation on whether they can afford it, and explain why in 2-3 sentences. Consider their current savings rate, budget status, and active goals. Be honest but encouraging. Use ₹ for amounts.
+netInvested is money moved into investments this month (negative means money was taken out). It is not spending, and balance already accounts for it.
 Also include a "sentiment" field in your response: "positive", "cautious", or "negative".
 Return ONLY valid JSON (no markdown): { "recommendation": "your recommendation text", "sentiment": "positive" | "cautious" | "negative" }
 Financial data: ${context}`,
@@ -133,22 +135,36 @@ router.post('/chat', authMiddleware, async (req, res) => {
         const userId = req.user.id;
 
         // Fetch financial context in parallel
-        const [monthlySummary, recentTransactions, budgetResult, goalResult] = await Promise.all([
+        const [monthlySummary, investedSummary, recentTransactions, budgetResult, goalResult] = await Promise.all([
             pool.query(`
                 SELECT
                   TO_CHAR(DATE_TRUNC('month', t.date), 'Month YYYY') AS month_label,
                   DATE_TRUNC('month', t.date) AS month,
                   t.type,
-                  c.name AS category,
+                  COALESCE(c.name, 'Uncategorized') AS category,
                   SUM(t.amount) AS total,
                   COUNT(*) AS count
+                FROM transactions t
+                LEFT JOIN categories c ON t.category_id = c.id
+                WHERE t.user_id = $1
+                  AND t.date >= DATE_TRUNC('month', NOW()) - INTERVAL '6 months'
+                  AND ${nonSpendingExclusionSQL('t')}
+                GROUP BY DATE_TRUNC('month', t.date), t.type, COALESCE(c.name, 'Uncategorized')
+                ORDER BY month DESC, t.type, total DESC
+            `, [userId]),
+            pool.query(`
+                SELECT
+                  TO_CHAR(DATE_TRUNC('month', t.date), 'Month YYYY') AS month_label,
+                  DATE_TRUNC('month', t.date) AS month,
+                  c.name AS category,
+                  ${netInvestedSumSQL('t')} AS total
                 FROM transactions t
                 JOIN categories c ON t.category_id = c.id
                 WHERE t.user_id = $1
                   AND t.date >= DATE_TRUNC('month', NOW()) - INTERVAL '6 months'
-                  AND (t.type = 'expense' OR (${nonSpendingExclusionSQL('t')}))
-                GROUP BY DATE_TRUNC('month', t.date), t.type, c.name
-                ORDER BY month DESC, t.type, total DESC
+                  AND ${investmentFlowSQL('t')}
+                GROUP BY DATE_TRUNC('month', t.date), c.name
+                ORDER BY month DESC, total DESC
             `, [userId]),
             pool.query(`
                 SELECT
@@ -156,10 +172,10 @@ router.post('/chat', authMiddleware, async (req, res) => {
                   t.amount,
                   t.type,
                   t.description,
-                  c.name AS category,
+                  COALESCE(c.name, 'Uncategorized') AS category,
                   c.is_investment_category
                 FROM transactions t
-                JOIN categories c ON t.category_id = c.id
+                LEFT JOIN categories c ON t.category_id = c.id
                 WHERE t.user_id = $1
                   AND t.date >= NOW() - INTERVAL '90 days'
                 ORDER BY t.date DESC
@@ -185,16 +201,24 @@ router.post('/chat', authMiddleware, async (req, res) => {
         ]);
 
         // Build monthly summary text
+        const signedRupees = (n) => `${Math.round(n) < 0 ? '-' : ''}₹${Math.abs(Math.round(n))}`;
         const monthlyMap = {};
+        const monthEntry = (row) => (monthlyMap[row.month_label.trim()] ||=
+            { start: new Date(row.month), income: [], expenses: [], invested: [], netInvested: 0 });
         for (const row of monthlySummary.rows) {
-            const label = row.month_label.trim();
-            if (!monthlyMap[label]) monthlyMap[label] = { income: [], expenses: [] };
-            if (row.type === 'income') monthlyMap[label].income.push(`${row.category}: ₹${Math.round(row.total)}`);
-            if (row.type === 'expense') monthlyMap[label].expenses.push(`${row.category}: ₹${Math.round(row.total)}`);
+            const entry = monthEntry(row);
+            if (row.type === 'income') entry.income.push(`${row.category}: ₹${Math.round(row.total)}`);
+            if (row.type === 'expense') entry.expenses.push(`${row.category}: ₹${Math.round(row.total)}`);
+        }
+        for (const row of investedSummary.rows) {
+            const entry = monthEntry(row);
+            entry.invested.push(`${row.category}: ${signedRupees(row.total)}`);
+            entry.netInvested += parseFloat(row.total);
         }
 
         let monthlySummaryText = '';
-        for (const [month, data] of Object.entries(monthlyMap)) {
+        // Sorted again: a month with only investment activity is added last.
+        for (const [month, data] of Object.entries(monthlyMap).sort((a, b) => b[1].start - a[1].start)) {
             const totalIncome = monthlySummary.rows
                 .filter(r => r.month_label.trim() === month && r.type === 'income')
                 .reduce((s, r) => s + parseFloat(r.total), 0);
@@ -205,12 +229,13 @@ router.post('/chat', authMiddleware, async (req, res) => {
             monthlySummaryText += `\n### ${month}\n`;
             monthlySummaryText += `Total Income: ₹${Math.round(totalIncome)}\n`;
             monthlySummaryText += `Total Expenses: ₹${Math.round(totalExpense)}\n`;
+            monthlySummaryText += `Net invested (not an expense): ${signedRupees(data.netInvested)}${data.invested.length ? ` (${data.invested.join(', ')})` : ''}\n`;
             if (data.income.length) monthlySummaryText += `Income breakdown: ${data.income.join(', ')}\n`;
             if (data.expenses.length) monthlySummaryText += `Expense breakdown: ${data.expenses.join(', ')}\n`;
         }
 
         const recentTxText = recentTransactions.rows
-            .map(t => `${t.date.toISOString().split('T')[0]} | ${t.type === 'income' && t.is_investment_category ? 'taken out of investments' : t.type} | ${t.category} | ₹${Math.round(t.amount)} | ${t.description || ''}`)
+            .map(t => `${t.date.toISOString().split('T')[0]} | ${t.is_investment_category ? (t.type === 'income' ? 'taken out of investments' : 'put into investments') : t.type} | ${t.category} | ₹${Math.round(t.amount)} | ${t.description || ''}`)
             .join('\n');
 
         const budgets = budgetResult.rows;
@@ -241,6 +266,7 @@ ${goals.length > 0 ? goals.map(g => `${g.name}: ₹${Math.round(Number(g.saved_a
 
 RULES:
 - Always answer based on the data above
+- Investing is not spending and selling an investment is not income. Money left in a month is income minus expenses minus net invested (negative net invested means money was taken out)
 - If asked about a specific month, look it up in the Monthly Summary section
 - Use ₹ symbol and Indian number formatting (e.g. ₹1,538 not ₹1538.00)
 - Be concise and specific — give exact numbers from the data
@@ -405,6 +431,16 @@ router.get('/salary-intelligence', authMiddleware, async (req, res) => {
              FROM transactions t
              LEFT JOIN categories c ON t.category_id = c.id
              WHERE t.user_id = $1 AND t.type = 'expense'
+               AND EXTRACT(MONTH FROM t.date) = $2 AND EXTRACT(YEAR FROM t.date) = $3
+               AND ${nonSpendingExclusionSQL('t')}`,
+            [userId, month, year]
+        );
+
+        const { rows: investedRows } = await pool.query(
+            `SELECT ${netInvestedSumSQL('t')} AS total
+             FROM transactions t
+             JOIN categories c ON t.category_id = c.id
+             WHERE t.user_id = $1 AND ${investmentFlowSQL('t')}
                AND EXTRACT(MONTH FROM t.date) = $2 AND EXTRACT(YEAR FROM t.date) = $3`,
             [userId, month, year]
         );
@@ -441,6 +477,7 @@ router.get('/salary-intelligence', authMiddleware, async (req, res) => {
             })),
             currentMonthSpending: categorySpending,
             totalExpenses: expenses.reduce((s, t) => s + parseFloat(t.amount), 0),
+            netInvested: parseFloat(investedRows[0]?.total || 0),
         });
 
         const text = (await aiComplete('salary-intelligence', [
@@ -465,7 +502,7 @@ router.get('/salary-intelligence', authMiddleware, async (req, res) => {
   },
   "insight": "Your salary covers expenses with room for savings."
 }
-Base percentages and amounts on their actual spending. Data: ${context}`,
+Base percentages and amounts on their actual spending. netInvested is money moved into investments this month (negative means money was taken out); it is not part of spending. Data: ${context}`,
             },
         ])).trim();
         // Extract first complete JSON object in case of any surrounding text
@@ -935,7 +972,7 @@ router.post('/salary-allocation', authMiddleware, async (req, res) => {
             if (cached) return res.json({ ...cached, from_cache: true });
         }
 
-        const [goalsResult, monthlyStats, salaryResult] = await Promise.all([
+        const [goalsResult, monthlyStats, investedStats, salaryResult] = await Promise.all([
             pool.query(
                 'SELECT name, target_amount, saved_amount, deadline FROM savings_goals WHERE user_id = $1',
                 [userId]
@@ -951,13 +988,21 @@ router.post('/salary-allocation', authMiddleware, async (req, res) => {
                     LEFT JOIN categories c ON c.id = t.category_id
                     WHERE t.user_id = $1
                       AND t.date >= NOW() - INTERVAL '2 months'
-                      AND (t.type = 'expense' OR (${nonSpendingExclusionSQL('t')}))
+                      AND ${nonSpendingExclusionSQL('t')}
                     GROUP BY DATE_TRUNC('month', t.date), COALESCE(c.name, 'Uncategorized'), t.type
                     ORDER BY total DESC
                 )
                 SELECT month, type, category_name, total
                 FROM monthly_category_totals
-                LIMIT 30
+            `, [userId]),
+            pool.query(`
+                SELECT DATE_TRUNC('month', t.date) AS month, ${netInvestedSumSQL('t')} AS total
+                FROM transactions t
+                JOIN categories c ON c.id = t.category_id
+                WHERE t.user_id = $1
+                  AND t.date >= NOW() - INTERVAL '2 months'
+                  AND ${investmentFlowSQL('t')}
+                GROUP BY DATE_TRUNC('month', t.date)
             `, [userId]),
             pool.query(
                 `SELECT amount FROM transactions WHERE user_id = $1 AND type = 'income' AND ${nonSpendingExclusionSQL('transactions')} ORDER BY amount DESC LIMIT 1`,
@@ -979,12 +1024,12 @@ router.post('/salary-allocation', authMiddleware, async (req, res) => {
 
         // Monthly income/expense totals
         const monthlyTotals = {};
+        const monthTotal = (date) => (monthlyTotals[new Date(date).toISOString().slice(0, 7)] ||=
+            { income: 0, expenses: 0, netInvested: 0 });
         monthlyStats.rows.forEach(r => {
-            const m = new Date(r.month).toISOString().slice(0, 7);
-            if (!monthlyTotals[m]) monthlyTotals[m] = { income: 0, expenses: 0 };
-            if (r.type === 'income') monthlyTotals[m].income += parseFloat(r.total);
-            else monthlyTotals[m].expenses += parseFloat(r.total);
+            monthTotal(r.month)[r.type === 'income' ? 'income' : 'expenses'] += parseFloat(r.total);
         });
+        investedStats.rows.forEach(r => { monthTotal(r.month).netInvested += parseFloat(r.total); });
 
         const goalsSummary = goalsResult.rows.map(g => ({
             name: g.name,
@@ -998,7 +1043,7 @@ Monthly salary/income: ₹${salaryAmount}
 Top expense categories (last 2 months combined):
 ${JSON.stringify(topExpenses)}
 
-Monthly income/expense summary:
+Monthly income/expense summary (netInvested is money moved into investments, negative when taken out; it is not an expense):
 ${JSON.stringify(Object.entries(monthlyTotals).map(([month, v]) => ({ month, ...v })))}
 
 Financial goals (gap to target):
