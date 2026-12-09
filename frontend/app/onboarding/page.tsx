@@ -12,7 +12,6 @@ import { Card } from '@/components/ui/Card';
 import { Rows, Switch, TextAction } from '@/components/ui/CardParts';
 import { SmsImporter } from '@/components/transactions/SmsImporter';
 import { BankStatementImporter } from '@/components/transactions/BankStatementImporter';
-import { CamsImporter } from '@/components/investments/CamsImporter';
 
 const CURRENCIES = [
     { code: 'INR', symbol: '₹', label: 'Indian Rupee' },
@@ -32,7 +31,7 @@ const POPULAR_BUDGETS = [
     { name: 'Utilities',     amount: 1500 },
 ];
 
-type ImportMethod = 'sms' | 'pdf' | 'cams' | null;
+type ImportMethod = 'sms' | 'pdf' | null;
 
 const H1: React.CSSProperties = { fontFamily: 'var(--font-display)', fontSize: 'var(--text-figure)', fontWeight: 700, lineHeight: 1.15, color: 'var(--text-primary)', margin: '0 0 6px' };
 const LEAD: React.CSSProperties = { ...type.body, margin: '0 0 24px' };
@@ -262,13 +261,12 @@ export default function OnboardingPage() {
                             {!importMethod && (
                                 <>
                                     <h1 style={H1}>Bring in your transactions</h1>
-                                    <p style={LEAD}>Skip typing things in by hand. Import from an SMS, a bank statement or a CAMS mutual fund statement.</p>
+                                    <p style={LEAD}>Skip typing things in by hand. Import from an SMS or a bank statement.</p>
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}>
                                         {[
                                             { method: 'sms' as const, label: 'Paste a bank or UPI SMS', desc: 'One transaction, parsed instantly' },
                                             { method: 'pdf' as const, label: 'Upload a bank statement (PDF)', desc: 'Bulk-import a month of transactions' },
-                                            { method: 'cams' as const, label: 'Upload a CAMS statement', desc: 'Import your mutual fund holdings' },
                                         ].map(({ method, label, desc }) => (
                                             <button key={method} type="button" onClick={() => setImportMethod(method)} style={OPTION} {...wash}>
                                                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -295,9 +293,6 @@ export default function OnboardingPage() {
                             )}
                             {importMethod === 'pdf' && (
                                 <BankStatementImporter onClose={() => setImportMethod(null)} onSuccess={(count) => { setImportedCount(c => c + count); setImportMethod(null); }} />
-                            )}
-                            {importMethod === 'cams' && (
-                                <CamsImporter onClose={() => setImportMethod(null)} onSuccess={(result) => { setImportedCount(c => c + result.created + result.updated); setImportMethod(null); }} />
                             )}
                         </div>
                     )}

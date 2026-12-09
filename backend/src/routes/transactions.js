@@ -224,8 +224,8 @@ router.post('/', async (req, res) => {
         }
 
         // Only 'manual' and 'sms' may be claimed by this public endpoint —
-        // 'cams_import'/'pdf_import' are stamped server-side by their own
-        // dedicated import routes, never by client-supplied input here.
+        // 'pdf_import' is stamped server-side by its own import route, never
+        // by client-supplied input here ('cams_import' is a retired value).
         const txSource = source === 'sms' ? 'sms' : 'manual';
 
         // No account chosen: fall back to the default bank, unless this was paid

@@ -77,7 +77,6 @@ FinTrack is a full-stack personal finance tracker built for users who take their
 | **Investment Portfolio** | Track mutual funds, stocks, FDs, PPF, NPS, gold, crypto, and other assets |
 | **Live Gain/Loss** | Unrealized gain/loss computed from purchase price vs current NAV/price |
 | **Portfolio Summary** | Total invested, current value, overall gain/loss percentage, grouped by asset type |
-| **CAMS Import** | Upload a CAMS consolidated statement PDF/CAS to auto-import your mutual fund holdings |
 | **Investment Transactions** | Log buys, sells, dividends, and SIP installments per holding |
 
 ### Loans & Debt Intelligence
@@ -641,7 +640,6 @@ POST   /api/investments             Add investment
 PATCH  /api/investments/:id         Update current NAV/price or units
 DELETE /api/investments/:id         Remove investment
 POST   /api/import/bank-statement   Upload PDF bank statement for AI extraction
-POST   /api/import/cams-statement   Upload CAMS PDF/CAS for mutual fund import
 ```
 
 ### Loans & Debt
@@ -996,7 +994,7 @@ fintrack/
 │   │   ├── analytics/              # Charts, trends, payment methods, regret analysis
 │   │   ├── accounts/               # Net worth, banks, cards, wallets
 │   │   ├── net-worth/              # Net worth snapshots + wealth velocity
-│   │   ├── investments/            # Investment portfolio + CAMS import
+│   │   ├── investments/            # Investment portfolio
 │   │   ├── loans/                  # Loan tracker + amortization
 │   │   ├── debt-intelligence/      # Payoff optimizer + DTI + utilization
 │   │   ├── tax/                    # Full Indian tax center (80C, capital gains, ITR)
@@ -1048,8 +1046,6 @@ fintrack/
 │   │   │   ├── AIResponseCard.tsx  # Formatted AI response card
 │   │   │   ├── ThemePicker.tsx     # Dark/light theme toggle
 │   │   │   └── WalkthroughTour.tsx # Onboarding tour overlay
-│   │   ├── investments/
-│   │   │   └── CamsImporter.tsx    # CAMS statement import UI
 │   │   └── transactions/
 │   │       ├── TransactionList.tsx # Date-grouped transaction list
 │   │       └── SmsImporter.tsx     # Paste-SMS → AI-parse → review → save flow
@@ -1085,7 +1081,6 @@ fintrack/
 │       │   ├── milestones.js       # Financial milestones
 │       │   ├── documents.js        # Document vault (Supabase Storage)
 │       │   ├── pdfImport.js        # PDF bank statement import
-│       │   ├── camsImport.js       # CAMS mutual fund import
 │       │   ├── notifications.js    # FCM token + notification log
 │       │   ├── budgets.js
 │       │   ├── goals.js

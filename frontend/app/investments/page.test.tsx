@@ -16,7 +16,6 @@ vi.mock('@/lib/api', () => ({
     investmentAPI: { getAll: vi.fn(), getSummary: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), sell: vi.fn() },
     accountsAPI: { getAll: vi.fn() },
 }));
-vi.mock('@/components/investments/CamsImporter', () => ({ CamsImporter: () => null }));
 
 const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
 
@@ -61,6 +60,15 @@ function fillAdd() {
     type('inv-buy', '250.5');
 }
 const submitAdd = () => fireEvent.submit(byId('add-investment-form'));
+
+describe('page actions', () => {
+    it('offers adding a holding, and no CAMS statement import', async () => {
+        render();
+        await screen.findByText('Reliance');
+        expect(screen.getByText('Add investment')).toBeTruthy();
+        expect(screen.queryByText(/CAMS/i)).toBeNull();
+    });
+});
 
 describe('add investment: where the money came from', () => {
     it('defaults to "already owned" and sends no bank account', async () => {

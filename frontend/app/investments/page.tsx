@@ -11,7 +11,6 @@ import { CardHeader, TextAction, Rows, Stat } from '@/components/ui/CardParts';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { CamsImporter } from '@/components/investments/CamsImporter';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { toast } from '@/store/toastStore';
@@ -89,7 +88,6 @@ export default function InvestmentsPage() {
     const loading = investmentsQuery.isPending;
 
     const [showAdd, setShowAdd] = useState(false);
-    const [showCamsImport, setShowCamsImport] = useState(false);
     const [form, setForm] = useState(emptyForm);
     // Bank the new holding was paid from; null = it was already owned.
     const [paidFrom, setPaidFrom] = useState<number | null>(null);
@@ -402,7 +400,6 @@ export default function InvestmentsPage() {
                         <h1 style={{ ...type.heading, margin: 0 }}>Investments</h1>
                     </div>
                     <div className="fin-page-actions">
-                        <Button variant="secondary" onClick={() => setShowCamsImport(true)}>Import from CAMS</Button>
                         <Button onClick={openAdd}>Add investment</Button>
                     </div>
                 </div>
@@ -506,14 +503,6 @@ export default function InvestmentsPage() {
                     </>
                 )}
             </div>
-
-            {/* ═══ CAMS IMPORT MODAL ═══ */}
-            <Modal isOpen={showCamsImport} onClose={() => setShowCamsImport(false)} title="Import from CAMS" maxWidth="520px">
-                <CamsImporter
-                    onClose={() => setShowCamsImport(false)}
-                    onSuccess={() => fetchData()}
-                />
-            </Modal>
 
             {/* ═══ ADD INVESTMENT MODAL ═══ */}
             <Modal isOpen={showAdd} onClose={() => { setShowAdd(false); setFormErrors({}); }} title="Add investment" maxWidth="480px"

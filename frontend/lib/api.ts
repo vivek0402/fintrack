@@ -391,16 +391,6 @@ export interface ParsedTransaction {
     possible_duplicate?: boolean;
 }
 
-export interface CamsHolding {
-    folio_number: string;
-    fund_house: string;
-    scheme_name: string;
-    units: number;
-    nav: number;
-    current_value: number;
-    purchase_details?: { date: string; units: number; price_per_unit: number }[];
-}
-
 export const importAPI = {
     uploadStatement: (file: File, bankName?: string) => {
         const form = new FormData();
@@ -413,15 +403,6 @@ export const importAPI = {
     confirmImport: (jobId: string, transactions: ParsedTransaction[]) =>
         api.post(`/api/import/bank-statement/${jobId}/confirm`, { transactions }),
     getHistory: () => api.get('/api/import/history'),
-    uploadCams: (file: File) => {
-        const form = new FormData();
-        form.append('pdf', file);
-        return api.post('/api/import/cams-statement', form, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-        });
-    },
-    confirmCamsImport: (jobId: string, holdings: CamsHolding[]) =>
-        api.post(`/api/import/cams-statement/${jobId}/confirm`, { holdings }),
 };
 
 export const loanAPI = {
