@@ -38,10 +38,17 @@ describe('upsertTransactionInCache', () => {
         expect(list(qc, sep)).toEqual([]);
     });
 
+    it('drops the investment flag when a row loses its category', () => {
+        const qc = seed();
+        qc.setQueryData(['transactions', 'u1', aug], [{ ...coffee, category_id: 'inv', is_investment_category: true }]);
+        upsertTransactionInCache(qc, coffee);
+        expect(list(qc, aug)![0].is_investment_category).toBe(false);
+    });
+
     it('edits in place, and moves a row whose date changed to another month', () => {
         const qc = seed();
         upsertTransactionInCache(qc, { ...coffee, amount: '300' });
-        expect(list(qc, aug)).toEqual([{ ...coffee, amount: '300' }]);
+        expect(list(qc, aug)).toEqual([{ ...coffee, amount: '300', is_investment_category: false }]);
 
         upsertTransactionInCache(qc, { ...coffee, date: '2026-09-02' });
         expect(list(qc, aug)).toEqual([]);

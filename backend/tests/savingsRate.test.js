@@ -60,6 +60,12 @@ describe('isRealIncome', () => {
     });
 });
 
+describe('isRealIncome and investments', () => {
+    it('does not count money coming back from investments as income', () => {
+        expect(isRealIncome(income({ is_investment_category: true }))).toBe(false);
+    });
+});
+
 describe('nonSpendingExclusionSQL', () => {
     // The SQL fragment is the aggregate-side twin of isNonSavingsExpense. It
     // cannot be executed here, but the shape it must keep is checkable: it has
@@ -73,10 +79,12 @@ describe('nonSpendingExclusionSQL', () => {
         expect(sql).toMatch(/credit_card_payment/);
     });
 
-    it('guards the expense-only clause so income rows survive the filter', () => {
-        // Without the `type = 'expense' AND` guard, the investment/goal
-        // exclusions would also drop income rows and understate income.
-        expect(nonSpendingExclusionSQL()).toMatch(/NOT \(\s*\w+\.type = 'expense' AND/);
+    it('drops investment-category rows of both types: buying is not spending, selling is not income', () => {
+        expect(nonSpendingExclusionSQL('t')).toMatch(/NOT EXISTS \(SELECT 1 FROM categories cat WHERE cat\.id = t\.category_id AND cat\.is_investment_category = true\)/);
+    });
+
+    it('keeps the goal exclusion expense-only so income rows survive it', () => {
+        expect(nonSpendingExclusionSQL('t')).toMatch(/NOT \(t\.type = 'expense' AND t\.goal_id IS NOT NULL\)/);
     });
 
     it('qualifies every column with the alias it is given', () => {
@@ -121,6 +129,13 @@ describe('cross-stack parity with frontend/lib/utils.ts', () => {
         expect(body).toMatch(/'credit_card_payment'/);
         expect(body).toMatch(/is_investment_category/);
         expect(body).toMatch(/goal_id/);
+    });
+
+    maybe('leaves investment money out of frontend income too', () => {
+        const src = fs.readFileSync(frontendUtils, 'utf8');
+        const start = src.indexOf('export function isRealIncome');
+        const body = src.slice(start, src.indexOf('\n}', start));
+        expect(body).toMatch(/is_investment_category/);
     });
 
     maybe('keeps the sync note that explains why both copies exist', () => {

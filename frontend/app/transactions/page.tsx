@@ -23,11 +23,11 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { FetchErrorCard } from '@/components/ui/FetchErrorCard';
 import { PullToRefreshIndicator } from '@/components/ui/PullToRefreshIndicator';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { isNonSavingsExpense, isInvestment, isRealIncome, formatDate, fmt } from '@/lib/utils';
+import { isNonSavingsExpense, isInvestment, isInvestmentReturn, isRealIncome, formatDate, fmt } from '@/lib/utils';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Stat, TextAction } from '@/components/ui/CardParts';
-import { Keyed, SPLIT_COLORS } from '@/components/ui/MoneySplit';
+import { Keyed, SPLIT_COLORS, investedStat } from '@/components/ui/MoneySplit';
 import { type } from '@/lib/typography';
 import { compareToPrevious } from '@/lib/periodCompare';
 import { toast } from '@/store/toastStore';
@@ -286,11 +286,13 @@ function TransactionsPageInner() {
     const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
 
     const { totalIncome, totalExpense, totalInvested } = useMemo(() => ({
-        totalInvested: filtered.filter(isInvestment).reduce((s, tx) => s + toAmount(tx.amount), 0),
+        // Net: money put in minus money taken back out.
+        totalInvested: filtered.reduce((s, tx) => s + (isInvestment(tx) ? toAmount(tx.amount) : isInvestmentReturn(tx) ? -toAmount(tx.amount) : 0), 0),
         totalIncome:  filtered.filter(isRealIncome).reduce((s, tx) => s + toAmount(tx.amount), 0),
         totalExpense: filtered.filter(isNonSavingsExpense).reduce((s, tx) => s + toAmount(tx.amount), 0),
     }), [filtered]);
     const leftAmount   = totalIncome - totalExpense - totalInvested;
+    const invested     = investedStat(totalInvested);
     const visibleTransactions = sortedFiltered.slice(0, displayCount);
     const hasMore = sortedFiltered.length > displayCount;
 
@@ -447,8 +449,8 @@ function TransactionsPageInner() {
                         <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.in}>In</Keyed>} value={fmt(totalIncome)} sub={incomeCompare} />
                         <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.spent}>Spent</Keyed>} value={fmt(totalExpense)} sub={expenseCompare}
                             subTone={expenseDelta === null || Math.abs(expenseDelta) < 0.5 ? 'neutral' : expenseDelta < 0 ? 'good' : 'caution'} />
-                        <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.invested}>Invested</Keyed>} value={fmt(totalInvested)}
-                            sub={totalIncome > 0 ? `${Math.round((totalInvested / totalIncome) * 100)}% of income` : undefined} />
+                        <Stat className="dash-stat" label={<Keyed color={SPLIT_COLORS.invested}>{invested.label}</Keyed>} value={fmt(invested.amount)}
+                            sub={invested.out ? 'From investments' : totalIncome > 0 ? `${Math.round((invested.amount / totalIncome) * 100)}% of income` : undefined} />
                         <Stat className="dash-stat" label="Transactions" value={txCount} sub={perDaySub} />
                     </div>
                 </Card>

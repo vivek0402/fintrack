@@ -4,9 +4,10 @@ export function fmt(n: number, currency = 'INR'): string {
 }
 
 // Mirrors backend/src/utils/savingsRate.js's isNonSavingsExpense/isRealIncome --
-// keep both definitions in sync. An expense only counts as "real spending" (and
-// income only counts as "real income") when it's not investing, not a goal
-// contribution, and not an internal transfer.
+// keep both definitions in sync. An expense only counts as "real spending" when
+// it's not investing, not a goal contribution, and not an internal transfer;
+// income only counts as "real income" when it's not money coming back from an
+// investment and not an internal transfer.
 export function isNonSavingsExpense(tx: { type: string; is_investment_category?: boolean | null; goal_id?: string | null; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
     if (tx.type !== 'expense') return false;
     if (tx.is_investment_category) return false;
@@ -24,8 +25,16 @@ export function isInvestment(tx: { type: string; is_investment_category?: boolea
     return !tags.includes('transfer') && !tags.includes('credit_card_payment');
 }
 
-export function isRealIncome(tx: { type: string; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
+// Money taken back out of investments: it lowers "Invested", it is not income.
+export function isInvestmentReturn(tx: { type: string; is_investment_category?: boolean | null; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
+    if (tx.type !== 'income' || !tx.is_investment_category || tx.personal_loan_id) return false;
+    const tags = tx.tags || [];
+    return !tags.includes('transfer') && !tags.includes('credit_card_payment');
+}
+
+export function isRealIncome(tx: { type: string; is_investment_category?: boolean | null; personal_loan_id?: string | null; tags?: string[] | null }): boolean {
     if (tx.type !== 'income') return false;
+    if (tx.is_investment_category) return false;
     if (tx.personal_loan_id) return false;
     const tags = tx.tags || [];
     if (tags.includes('transfer') || tags.includes('credit_card_payment')) return false;

@@ -5,6 +5,7 @@ import type { Tone } from '@/components/ui/CardParts';
 export interface RecurringItem {
     id: string;
     type: 'income' | 'expense' | string;
+    is_investment_category?: boolean | null;
     amount: string | number;
     description: string;
     frequency: 'daily' | 'weekly' | 'monthly' | string;
@@ -88,9 +89,11 @@ export function groupRecurring<T extends RecurringItem>(list: T[], today: Date):
 
 export function recurringSummary<T extends RecurringItem>(list: T[], today: Date) {
     const active = list.filter(r => r.is_active);
-    let outMonthly = 0, inMonthly = 0, inCount = 0;
+    let outMonthly = 0, inMonthly = 0, inCount = 0, takenOutMonthly = 0;
     for (const r of active) {
-        if (r.type === 'income') { inMonthly += monthlyAmount(r); inCount += 1; }
+        // A scheduled withdrawal from investments is cash, but not income.
+        if (r.type === 'income' && r.is_investment_category) takenOutMonthly += monthlyAmount(r);
+        else if (r.type === 'income') { inMonthly += monthlyAmount(r); inCount += 1; }
         else if (r.type === 'expense') outMonthly += monthlyAmount(r);
     }
     const { dueSoon } = groupRecurring(active, today);
@@ -106,5 +109,5 @@ export function recurringSummary<T extends RecurringItem>(list: T[], today: Date
             next = { label: shortDate(parseLocalDate(r.next_due_date)!, today), description: r.description };
         }
     }
-    return { outMonthly, inMonthly, inCount, left: inMonthly - outMonthly, dueSoonTotal, dueSoonCount: dueExpenses.length, next };
+    return { outMonthly, inMonthly, inCount, left: inMonthly + takenOutMonthly - outMonthly, dueSoonTotal, dueSoonCount: dueExpenses.length, next };
 }

@@ -1,16 +1,22 @@
-// SQL fragment: true when a row should NOT be excluded from "spending" --
-// i.e. it's a real expense, not investing, not a goal contribution, not an
-// internal transfer. Only meaningful for type='expense' rows; wrapping in
-// `NOT (${alias}.type = 'expense' AND ...)` lets it drop into WHERE clauses
-// that also select income rows in the same query.
+// SQL fragment: true when a row counts as real spending or real income -- not
+// money moving into or out of investments, not a goal contribution, not a
+// personal loan, not an internal transfer. Investment-category rows are out
+// whatever their type (buying is not spending, selling is not income); the goal
+// exclusion is expense-only. Safe in WHERE clauses selecting both types.
 function nonSpendingExclusionSQL(alias = 'transactions') {
-    return `NOT (${alias}.type = 'expense' AND (
-        EXISTS (SELECT 1 FROM categories cat WHERE cat.id = ${alias}.category_id AND cat.is_investment_category = true)
-        OR ${alias}.goal_id IS NOT NULL
-    ))
+    return `NOT EXISTS (SELECT 1 FROM categories cat WHERE cat.id = ${alias}.category_id AND cat.is_investment_category = true)
+    AND NOT (${alias}.type = 'expense' AND ${alias}.goal_id IS NOT NULL)
     AND ${alias}.personal_loan_id IS NULL
     AND NOT (COALESCE(${alias}.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])`;
 }
+
+// The "Invested" figure: money put into investments minus money taken back out,
+// so it can be negative. The query must join categories as `c`.
+const netInvestedSumSQL = (alias = 't') =>
+    `COALESCE(SUM(CASE WHEN ${alias}.type = 'expense' THEN ${alias}.amount ELSE -${alias}.amount END), 0)`;
+const investmentFlowSQL = (alias = 't') => `c.is_investment_category = true
+    AND ${alias}.personal_loan_id IS NULL
+    AND NOT (COALESCE(${alias}.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])`;
 
 // JS-side mirror for code paths that fetch full transaction rows and reduce
 // in JS instead of aggregating in SQL. Requires the row to include
@@ -26,13 +32,15 @@ function isNonSavingsExpense(tx) {
     return true;
 }
 
-// Symmetric income-side check: real income, not an internal transfer.
+// Symmetric income-side check: real income, not money coming back from an
+// investment and not an internal transfer. Needs `is_investment_category` too.
 function isRealIncome(tx) {
     if (tx.type !== 'income') return false;
+    if (tx.is_investment_category) return false;
     if (tx.personal_loan_id) return false;
     const tags = tx.tags || [];
     if (tags.includes('transfer') || tags.includes('credit_card_payment')) return false;
     return true;
 }
 
-module.exports = { nonSpendingExclusionSQL, isNonSavingsExpense, isRealIncome };
+module.exports = { nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL, isNonSavingsExpense, isRealIncome };

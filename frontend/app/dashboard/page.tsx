@@ -17,7 +17,7 @@ import { loadErrorMessage } from '@/lib/loadErrorMessage';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, NoticeRow, Stat, StatusDot, type Tone, TONE_TEXT } from '@/components/ui/CardParts';
-import { Keyed, MoneySplitBar, SPLIT_COLORS } from '@/components/ui/MoneySplit';
+import { Keyed, MoneySplitBar, SPLIT_COLORS, investedStat } from '@/components/ui/MoneySplit';
 import { type, truncate } from '@/lib/typography';
 import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton';
 import { PullToRefreshIndicator } from '@/components/ui/PullToRefreshIndicator';
@@ -695,10 +695,11 @@ export default function DashboardPage() {
     const dailyIncome = heroIncome > 0 ? heroIncome / daysInMonth : 0;
     const loadingValue = <Skeleton width="70%" height={22} borderRadius={4} />;
     // In, spent, invested: with "Left" above, the four figures add up.
+    const invested = investedStat(heroInvested);
     const stats: { label: string; color: string; value: ReactNode; sub: ReactNode }[] = [
         { label: 'In', color: SPLIT_COLORS.in, value: <CountUp value={heroIncome} format={fmt} />, sub: 'Income' },
         { label: 'Spent', color: SPLIT_COLORS.spent, value: <CountUp value={heroExpenses} format={fmt} />, sub: ofIncome(heroExpenses) },
-        { label: 'Invested', color: SPLIT_COLORS.invested, value: <CountUp value={heroInvested} format={fmt} />, sub: ofIncome(heroInvested) },
+        { label: invested.label, color: SPLIT_COLORS.invested, value: <CountUp value={invested.amount} format={fmt} />, sub: invested.out ? 'From investments' : ofIncome(invested.amount) },
     ];
     const savingsTone: Tone = savingsPct >= 20 ? 'good' : savingsPct >= 10 ? 'caution' : 'bad';
 

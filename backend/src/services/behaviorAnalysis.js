@@ -4,6 +4,8 @@
 // `.query`) as a parameter instead of importing the connection pool directly —
 // keeps this testable with a mock query function, no real DB required.
 
+const { nonSpendingExclusionSQL } = require('../utils/savingsRate');
+
 const ROLLING_MONTHS_DEFAULT = 3;
 const MIN_FULL_MONTHS_REQUIRED = 2; // below this, a category/income stream is too new to average meaningfully
 const DRIFT_THRESHOLD_PCT = 15; // % difference between declared and actual before it's worth flagging
@@ -63,7 +65,8 @@ async function getRollingIncomeAverage(query, userId, months = ROLLING_MONTHS_DE
             COUNT(DISTINCT DATE_TRUNC('month', date)) AS months_with_activity
          FROM transactions
          WHERE user_id = $1 AND type = 'income'
-           AND date >= $2 AND date < $3`,
+           AND date >= $2 AND date < $3
+           AND ${nonSpendingExclusionSQL('transactions')}`,
         [userId, start, end]
     );
     const row = result.rows[0];

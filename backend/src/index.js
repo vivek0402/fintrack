@@ -32,6 +32,7 @@ process.on('unhandledRejection', (reason) => {
 
 const pool = require('./db/pool');
 const { getLatestNav } = require('./utils/marketData');
+const { nonSpendingExclusionSQL } = require('./utils/savingsRate');
 const { notifyOnce } = require('./utils/fcm');
 const { ROUTES } = require('./utils/ai');
 const { postDueEmiInstallments } = require('./utils/creditCardEmi');
@@ -603,7 +604,8 @@ cron.schedule('0 10 15 * *', runExclusive(pool, 'mid-month-comparison', async ()
                     ),
                     pool.query(
                         `SELECT COALESCE(SUM(amount),0) AS total FROM transactions
-                         WHERE user_id=$1 AND type='income' AND date BETWEEN $2 AND $3`,
+                         WHERE user_id=$1 AND type='income' AND date BETWEEN $2 AND $3
+                         AND ${nonSpendingExclusionSQL('transactions')}`,
                         [user_id, monthStart, today]
                     ),
                 ]);
@@ -790,7 +792,8 @@ cron.schedule('30 9 * * *', runExclusive(pool, 'salary-not-received', async () =
                 // Check if any large income (>₹5000) logged this month
                 const { rows } = await pool.query(
                     `SELECT 1 FROM transactions
-                     WHERE user_id=$1 AND type='income' AND amount > 5000 AND date BETWEEN $2 AND $3 LIMIT 1`,
+                     WHERE user_id=$1 AND type='income' AND amount > 5000 AND date BETWEEN $2 AND $3
+                     AND ${nonSpendingExclusionSQL('transactions')} LIMIT 1`,
                     [user_id, monthStart, today]
                 );
                 if (rows.length) continue;

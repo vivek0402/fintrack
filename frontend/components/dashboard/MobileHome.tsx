@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ChevronDown } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, type Tone, TONE_TEXT } from '@/components/ui/CardParts';
-import { Keyed, MoneySplitBar, SPLIT_COLORS } from '@/components/ui/MoneySplit';
+import { Keyed, MoneySplitBar, SPLIT_COLORS, investedStat } from '@/components/ui/MoneySplit';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -109,7 +109,9 @@ export function MobileHome(p: MobileHomeProps) {
 
     const allowance = p.free ? perDayAllowance(p.free.remaining, p.daysLeft) : null;
     const weakest = p.health ? [...p.health.breakdown].sort((a, b) => a.pct - b.pct)[0] : null;
-    const investedPct = p.income > 0 ? Math.round((p.invested / p.income) * 100) : null;
+    const invested = investedStat(p.invested);
+    // No share of income for money taken out.
+    const investedPct = !invested.out && p.income > 0 ? Math.round((invested.amount / p.income) * 100) : null;
 
     const cards: { key: string; label: string; onOpen: () => void; body: ReactNode }[] = [];
     cards.push({
@@ -125,7 +127,7 @@ export function MobileHome(p: MobileHomeProps) {
                     <MoneySplitBar income={p.income} spent={p.expenses} invested={p.invested} height={6} />
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 'var(--space-2)' }}>
-                    {([['In', p.income, SPLIT_COLORS.in], ['Spent', p.expenses, SPLIT_COLORS.spent], ['Invested', p.invested, SPLIT_COLORS.invested]] as const).map(([label, value, color]) => (
+                    {([['In', p.income, SPLIT_COLORS.in], ['Spent', p.expenses, SPLIT_COLORS.spent], [invested.label, invested.amount, SPLIT_COLORS.invested]] as const).map(([label, value, color]) => (
                         <div key={label} style={{ minWidth: 0 }}>
                             <p style={{ ...type.label, margin: 0 }}><Keyed color={color}>{label}</Keyed></p>
                             <p style={{ ...type.num, margin: '2px 0 0' }}>{fmt(value)}</p>
@@ -375,10 +377,10 @@ export function MobileHome(p: MobileHomeProps) {
 
             <BottomSheet isOpen={sheet === 'net'} onClose={() => setSheet(null)} title="Last 6 months">
                 <NetTrend trend={p.trend} />
-                {investedPct != null && (
+                {(invested.out || investedPct != null) && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-3)', padding: 'var(--space-3) 0', borderTop: '1px solid var(--glass-border)' }}>
-                        <span style={type.body}>Invested in {MONTH_NAMES[p.month]}</span>
-                        <span style={type.num}>{fmt(p.invested)} · {investedPct}%</span>
+                        <span style={type.body}>{invested.label} in {MONTH_NAMES[p.month]}</span>
+                        <span style={type.num}>{fmt(invested.amount)}{investedPct != null && ` · ${investedPct}%`}</span>
                     </div>
                 )}
             </BottomSheet>

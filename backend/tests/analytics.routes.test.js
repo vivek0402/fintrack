@@ -229,13 +229,28 @@ describe('GET /api/analytics/investment-ratio', () => {
         expect(investedSql).toMatch(/FROM transactions/);
         expect(investedSql).toMatch(/is_investment_category/);
         expect(investedSql).not.toMatch(/investment_transactions/);
+        // Money taken back out lowers the figure; transfers and loans stay out of it.
+        expect(investedSql).toMatch(/WHEN t\.type = 'expense' THEN t\.amount ELSE -t\.amount/);
+        expect(investedSql).not.toMatch(/t\.type = 'expense' AND c\.is_investment_category/);
+        expect(investedSql).toMatch(/personal_loan_id IS NULL/);
+        expect(incomeSql).toMatch(/NOT EXISTS[\s\S]*is_investment_category = true/);
+    });
+
+    test('never reports a negative share of income when more was taken out than put in', async () => {
+        pool.query
+            .mockResolvedValueOnce({ rows: [{ total: '80000' }] })
+            .mockResolvedValueOnce({ rows: [{ total: '-5000' }] });
+
+        const res = await request(app).get('/api/analytics/investment-ratio');
+
+        expect(res.body).toEqual({ invested_this_month: -5000, income_this_month: 80000, ratio_pct: 0 });
     });
 });
 
 describe('GET /api/analytics/summary — invested', () => {
     test('reports invested money separately, leaving balance and savings rate as they were', async () => {
         pool.query.mockImplementation((sql) => Promise.resolve(
-            /SUM\(t\.amount\),0\) AS total[\s\S]*is_investment_category = true/.test(sql) && !/GROUP BY/.test(sql) ? { rows: [{ total: '12000' }] }
+            /ELSE -t\.amount/.test(sql) ? { rows: [{ total: '12000' }] }
                 : /type='income'/.test(sql) ? { rows: [{ total: '80000' }] }
                     : /GROUP BY/.test(sql) ? { rows: [] }
                         : { rows: [{ total: '18500' }] }

@@ -247,6 +247,23 @@ describe('summary and describe-it line', () => {
         expect(screen.getByText(/^Left in /)).toBeInTheDocument();
     });
 
+    it('nets money coming back from investments off Invested, not into In', async () => {
+        getAll.mockResolvedValue({ data: { transactions: [
+            { id: 'a', description: 'Coffee', amount: '250', date: thisMonthDay(2), type: 'expense' },
+            { id: 'b', description: 'Salary', amount: '50000', date: thisMonthDay(1), type: 'income' },
+            { id: 'c', description: 'SIP', amount: '1000', date: thisMonthDay(1), type: 'expense', is_investment_category: true },
+            { id: 'd', description: 'Sold Reliance', amount: '8000', date: thisMonthDay(1), type: 'income', is_investment_category: true },
+        ] } });
+        render(<TransactionsPage />);
+        await inList('Coffee');
+        const stat = screen.getByText('Taken out').closest('.dash-stat') as HTMLElement;
+        expect(stat.textContent).toContain('₹7,000');
+        expect(stat.textContent).not.toContain('%');
+        expect(screen.queryByText('Invested')).not.toBeInTheDocument();
+        expect((screen.getByText('In').closest('.dash-stat') as HTMLElement).textContent).toContain('₹50,000');
+        expect(screen.getByText('+₹56,750')).toBeInTheDocument();
+    });
+
     it('has a describe-it input that stays disabled until something is typed, and no Quick add FAB', async () => {
         render(<TransactionsPage />);
         await inList('Coffee');

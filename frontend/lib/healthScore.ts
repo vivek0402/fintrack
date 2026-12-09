@@ -152,6 +152,9 @@ export function calculateHealthScore(input: HealthInput): HealthScoreResult {
   if (income === 0) {
     investScore = 5;
     investTip = 'Add your income to calculate your investment rate.';
+  } else if (investedThisMonth < 0) {
+    investScore = 0;
+    investTip = 'You took more out of investments than you put in this month.';
   } else {
     const investRatio = investedThisMonth / income;
     if (investRatio >= 0.20)      { investScore = 15; investTip = `You invested ${Math.round(investRatio * 100)}% of income this month — excellent wealth-building pace.`; }
@@ -248,7 +251,7 @@ export function calculateHealthScore(input: HealthInput): HealthScoreResult {
   const pctOf = (n: number) => `${Math.round(n * 100)}%`;
   const savingsValue    = income > 0 ? rateStr : undefined;
   const efficiencyValue = income > 0 ? `${pctOf(expenses / income)} spent` : undefined;
-  const investValue     = income > 0 ? `${pctOf(investedThisMonth / income)} invested` : undefined;
+  const investValue     = income > 0 ? `${pctOf(Math.max(0, investedThisMonth) / income)} invested` : undefined;
   const debtValue       = ccUtilizationPct > 0
     ? `${Math.round(dtiRatio)}% DTI · ${Math.round(ccUtilizationPct)}% card`
     : `${Math.round(dtiRatio)}% DTI`;

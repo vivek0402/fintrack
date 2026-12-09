@@ -141,3 +141,13 @@ describe('goal progress', () => {
         expect(goals.score).toBe(6); // active, no deadline
     });
 });
+
+describe('investment discipline when money was taken out', () => {
+    it('scores nothing and never shows a negative percentage', () => {
+        const factor = calculateHealthScore({ ...base, income: 50000, investedThisMonth: -5000 })
+            .breakdown.find(f => f.id === 'investment')!;
+        expect(factor.score).toBe(0);
+        expect(factor.value).toBe('0% invested');
+        expect(factor.tip).toBe('You took more out of investments than you put in this month.');
+    });
+});

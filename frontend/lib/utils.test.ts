@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     fmt, formatCurrency, formatDate, looksLikeEmoji,
-    isNonSavingsExpense, isRealIncome, isCategorizableExpense,
+    isNonSavingsExpense, isRealIncome, isCategorizableExpense, isInvestmentReturn,
 } from './utils';
 
 // The three classifiers below decide what counts as real spending, real income
@@ -134,5 +134,21 @@ describe('fmt / formatCurrency', () => {
 
     it('handles zero', () => {
         expect(formatCurrency(0)).toContain('0');
+    });
+});
+
+describe('money coming back from investments', () => {
+    const sale = income({ is_investment_category: true });
+
+    it('is not income', () => {
+        expect(isRealIncome(sale)).toBe(false);
+    });
+
+    it('is recognised as a return, unless it is a transfer or a loan', () => {
+        expect(isInvestmentReturn(sale)).toBe(true);
+        expect(isInvestmentReturn(income())).toBe(false);
+        expect(isInvestmentReturn(expense({ is_investment_category: true }))).toBe(false);
+        expect(isInvestmentReturn({ ...sale, tags: ['transfer'] })).toBe(false);
+        expect(isInvestmentReturn({ ...sale, personal_loan_id: 'pl-1' })).toBe(false);
     });
 });

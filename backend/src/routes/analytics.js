@@ -2,7 +2,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const auth = require('../middleware/auth');
 const { fetchTotalCreditCardOutstanding } = require('../utils/creditCardBalance');
-const { nonSpendingExclusionSQL } = require('../utils/savingsRate');
+const { nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL } = require('../utils/savingsRate');
 const { fetchPersonalLoanTotals } = require('../utils/personalLoans');
 const { fetchMonthExpenseTotal } = require('../utils/spendTotals');
 const router = express.Router();
@@ -35,11 +35,9 @@ router.get('/summary', async (req, res) => {
 
         // Invested money is neither spending nor still available, so it is its own figure.
         const investedRes = await pool.query(
-            `SELECT COALESCE(SUM(t.amount),0) AS total
+            `SELECT ${netInvestedSumSQL('t')} AS total
        FROM transactions t JOIN categories c ON t.category_id = c.id
-       WHERE t.user_id=$1 AND t.type='expense' AND c.is_investment_category = true
-       AND t.personal_loan_id IS NULL
-       AND NOT (COALESCE(t.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])
+       WHERE t.user_id=$1 AND ${investmentFlowSQL('t')}
        AND EXTRACT(MONTH FROM t.date)=$2 AND EXTRACT(YEAR FROM t.date)=$3`,
             [req.user.id, m, y]
         );
@@ -322,9 +320,9 @@ router.get('/investment-ratio', async (req, res) => {
             pool.query(
                 // The transactions themselves, not the holdings ledger: an entry
                 // without unit details counts, and a deleted one stops counting.
-                `SELECT COALESCE(SUM(t.amount), 0) AS total
+                `SELECT ${netInvestedSumSQL('t')} AS total
                  FROM transactions t JOIN categories c ON c.id = t.category_id
-                 WHERE t.user_id = $1 AND t.type = 'expense' AND c.is_investment_category = true
+                 WHERE t.user_id = $1 AND ${investmentFlowSQL('t')}
                  AND t.date >= date_trunc('month', CURRENT_DATE)
                  AND t.date < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'`,
                 [req.user.id]
@@ -333,8 +331,9 @@ router.get('/investment-ratio', async (req, res) => {
 
         const income_this_month = parseFloat(incomeRes.rows[0].total);
         const invested_this_month = parseFloat(investedRes.rows[0].total);
+        // Net money taken out is not a negative share of income.
         const ratio_pct = income_this_month > 0
-            ? parseFloat(((invested_this_month / income_this_month) * 100).toFixed(1))
+            ? parseFloat(((Math.max(0, invested_this_month) / income_this_month) * 100).toFixed(1))
             : 0;
 
         res.json({ invested_this_month, income_this_month, ratio_pct });

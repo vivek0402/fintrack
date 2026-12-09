@@ -13,7 +13,7 @@ router.use(auth);
 router.get('/', async (req, res) => {
     try {
         const result = await pool.query(
-            `SELECT r.*, c.name AS category_name, c.color AS category_color, c.icon AS category_icon
+            `SELECT r.*, c.name AS category_name, c.color AS category_color, c.icon AS category_icon, c.is_investment_category
        FROM recurring_transactions r LEFT JOIN categories c ON r.category_id = c.id AND (c.user_id = r.user_id OR c.user_id IS NULL)
        WHERE r.user_id=$1 ORDER BY r.created_at DESC`,
             [req.user.id]

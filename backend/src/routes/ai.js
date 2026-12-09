@@ -10,7 +10,7 @@ const { getCached, setCached } = require('../utils/aiCache');
 const { isPositiveNumber, isValidDateString } = require('../utils/validation');
 const { validateHealthScoreInput, healthReportFingerprint, shapeHealthReport } = require('../utils/healthReport');
 const { detectSpendingSpike, detectForecastWarning } = require('./opportunities');
-const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL } = require('../utils/savingsRate');
+const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL } = require('../utils/savingsRate');
 const { istDateStr: dateStr, istMonthYear, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, mondayOf } = require('../utils/istDate');
 
 const upload = multer({
@@ -146,6 +146,7 @@ router.post('/chat', authMiddleware, async (req, res) => {
                 JOIN categories c ON t.category_id = c.id
                 WHERE t.user_id = $1
                   AND t.date >= DATE_TRUNC('month', NOW()) - INTERVAL '6 months'
+                  AND (t.type = 'expense' OR (${nonSpendingExclusionSQL('t')}))
                 GROUP BY DATE_TRUNC('month', t.date), t.type, c.name
                 ORDER BY month DESC, t.type, total DESC
             `, [userId]),
@@ -155,7 +156,8 @@ router.post('/chat', authMiddleware, async (req, res) => {
                   t.amount,
                   t.type,
                   t.description,
-                  c.name AS category
+                  c.name AS category,
+                  c.is_investment_category
                 FROM transactions t
                 JOIN categories c ON t.category_id = c.id
                 WHERE t.user_id = $1
@@ -208,7 +210,7 @@ router.post('/chat', authMiddleware, async (req, res) => {
         }
 
         const recentTxText = recentTransactions.rows
-            .map(t => `${t.date.toISOString().split('T')[0]} | ${t.type} | ${t.category} | ₹${Math.round(t.amount)} | ${t.description || ''}`)
+            .map(t => `${t.date.toISOString().split('T')[0]} | ${t.type === 'income' && t.is_investment_category ? 'taken out of investments' : t.type} | ${t.category} | ₹${Math.round(t.amount)} | ${t.description || ''}`)
             .join('\n');
 
         const budgets = budgetResult.rows;
@@ -393,6 +395,7 @@ router.get('/salary-intelligence', authMiddleware, async (req, res) => {
              LEFT JOIN categories c ON t.category_id = c.id
              WHERE t.user_id = $1 AND t.type = 'income'
                AND t.date >= NOW() - INTERVAL '4 months'
+               AND ${nonSpendingExclusionSQL('t')}
              ORDER BY t.date DESC`,
             [userId]
         );
@@ -410,6 +413,7 @@ router.get('/salary-intelligence', authMiddleware, async (req, res) => {
             `SELECT * FROM transactions
              WHERE user_id = $1 AND type = 'income'
                AND EXTRACT(MONTH FROM date) = $2 AND EXTRACT(YEAR FROM date) = $3
+               AND ${nonSpendingExclusionSQL('transactions')}
              ORDER BY amount DESC`,
             [userId, month, year]
         );
@@ -492,7 +496,7 @@ router.post('/life-event', authMiddleware, async (req, res) => {
         const userId = req.user.id;
 
         const { rows: recentTx } = await pool.query(
-            `SELECT t.type, t.amount, t.tags, t.goal_id, c.is_investment_category
+            `SELECT t.type, t.amount, t.tags, t.goal_id, t.personal_loan_id, c.is_investment_category
              FROM transactions t
              LEFT JOIN categories c ON c.id = t.category_id
              WHERE t.user_id = $1 AND t.date >= NOW() - INTERVAL '3 months'`,
@@ -947,6 +951,7 @@ router.post('/salary-allocation', authMiddleware, async (req, res) => {
                     LEFT JOIN categories c ON c.id = t.category_id
                     WHERE t.user_id = $1
                       AND t.date >= NOW() - INTERVAL '2 months'
+                      AND (t.type = 'expense' OR (${nonSpendingExclusionSQL('t')}))
                     GROUP BY DATE_TRUNC('month', t.date), COALESCE(c.name, 'Uncategorized'), t.type
                     ORDER BY total DESC
                 )
@@ -955,7 +960,7 @@ router.post('/salary-allocation', authMiddleware, async (req, res) => {
                 LIMIT 30
             `, [userId]),
             pool.query(
-                `SELECT amount FROM transactions WHERE user_id = $1 AND type = 'income' ORDER BY amount DESC LIMIT 1`,
+                `SELECT amount FROM transactions WHERE user_id = $1 AND type = 'income' AND ${nonSpendingExclusionSQL('transactions')} ORDER BY amount DESC LIMIT 1`,
                 [userId]
             ),
         ]);
@@ -1158,9 +1163,9 @@ async function getBriefingData(userId) {
             [userId]
         ),
         pool.query(
-            `SELECT COUNT(*) AS cnt, COALESCE(SUM(t.amount),0) AS total
+            `SELECT COUNT(*) AS cnt, ${netInvestedSumSQL('t')} AS total
              FROM transactions t JOIN categories c ON c.id = t.category_id
-             WHERE t.user_id=$1 AND t.type='expense' AND c.is_investment_category = true AND t.date >= $2`,
+             WHERE t.user_id=$1 AND ${investmentFlowSQL('t')} AND t.date >= $2`,
             [userId, weekAgo]
         ),
         pool.query(
@@ -1197,7 +1202,8 @@ async function getBriefingData(userId) {
         top_opportunity: topOpportunity.rows[0] || null,
         investment_activity_this_week: {
             investment_count: parseInt(invActivity.rows[0]?.cnt || 0),
-            investment_total: parseFloat(invActivity.rows[0]?.total || 0),
+            investment_total: Math.max(0, parseFloat(invActivity.rows[0]?.total || 0)),
+            taken_out_total: Math.max(0, -parseFloat(invActivity.rows[0]?.total || 0)),
             prepayment_count: parseInt(prepayActivity.rows[0]?.cnt || 0),
             prepayment_total: parseFloat(prepayActivity.rows[0]?.total || 0),
         },

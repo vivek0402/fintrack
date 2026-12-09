@@ -92,14 +92,26 @@ describe('MobileHome', () => {
         expect(screen.queryByText('Needs attention')).toBeNull();
     });
 
+    it('says "Taken out" when more came back from investments than went in', () => {
+        render(<MobileHome {...props({ invested: -5000 })} />);
+        expect(screen.getByText('Taken out')).toBeInTheDocument();
+        expect(screen.getByText('₹5,000')).toBeInTheDocument();
+        expect(screen.queryByText('Invested')).toBeNull();
+        fireEvent.click(screen.getByText('Left this month'));
+        const line = screen.getByText(/^Taken out in /).parentElement!;
+        expect(line.textContent).toContain('₹5,000');
+        expect(line.textContent).not.toContain('%');
+    });
+
     it('picks a month from the header', () => {
+        // The grid offers the 12 months up to today, so pin today.
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(2026, 10, 22));
         const onPickMonth = vi.fn();
         render(<MobileHome {...props({ onPickMonth })} />);
         fireEvent.click(screen.getByRole('button', { name: /November 2026/ }));
-        const now = new Date();
-        const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-        const short = prev.toLocaleDateString('en-GB', { month: 'short' }).slice(0, 3);
-        fireEvent.click(screen.getAllByRole('button', { name: new RegExp(`^${short}`) })[0]);
-        expect(onPickMonth).toHaveBeenCalledWith(prev.getMonth() + 1, prev.getFullYear());
+        fireEvent.click(screen.getByRole('button', { name: 'Oct' }));
+        expect(onPickMonth).toHaveBeenCalledWith(10, 2026);
+        vi.useRealTimers();
     });
 });

@@ -110,3 +110,16 @@ describe('recurringSummary', () => {
         expect(s.left).toBe(-200);
     });
 });
+
+describe('recurringSummary and investments', () => {
+    it('does not call a scheduled withdrawal income, but still counts the cash', () => {
+        const s = recurringSummary([
+            item({ type: 'income', amount: 5000 }),
+            item({ type: 'income', amount: 2000, is_investment_category: true }),
+            item({ amount: 1000 }),
+        ], today);
+        expect(s.inMonthly).toBe(5000);
+        expect(s.inCount).toBe(1);
+        expect(s.left).toBe(6000);
+    });
+});

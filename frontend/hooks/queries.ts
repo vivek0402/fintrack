@@ -260,7 +260,8 @@ export function upsertTransactionInCache(qc: QueryClient, saved: Transaction, ca
     const cat = categories.find(c => String(c.id) === String(saved.category_id));
     const row = cat
         ? { ...saved, category_name: cat.name, category_icon: cat.icon ?? null, category_color: cat.color ?? null, is_investment_category: !!cat.is_investment_category }
-        : saved;
+        // No category, so a flag left on the cached row from before the edit is stale.
+        : saved.category_id ? saved : { ...saved, is_investment_category: false };
     for (const [key, list] of qc.getQueriesData<Transaction[]>({ queryKey: ['transactions'] })) {
         if (!Array.isArray(list)) continue;
         const params = (key[2] ?? {}) as TransactionParams;

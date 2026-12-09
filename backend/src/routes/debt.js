@@ -5,6 +5,7 @@ const { isPositiveNumber } = require('../utils/validation');
 const { calculateEMI, generateAmortization, monthsRemainingForLoan } = require('../utils/amortization');
 const { fetchCreditCardsWithBalance, fetchCreditCardsWithCycleBreakdown } = require('../utils/creditCardBalance');
 const { istDateStr, istMonthStart, istMonthsAgoStart } = require('../utils/istDate');
+const { nonSpendingExclusionSQL } = require('../utils/savingsRate');
 const router = express.Router();
 
 router.use(auth);
@@ -319,7 +320,7 @@ async function computeDtiBreakdown(userId) {
         pool.query(
             `SELECT COALESCE(SUM(amount), 0) AS total FROM transactions
              WHERE user_id = $1 AND type = 'income' AND date >= $2 AND date < $3
-             AND NOT (COALESCE(tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])`,
+             AND ${nonSpendingExclusionSQL('transactions')}`,
             [userId, threeMonthsAgo, firstOfThisMonth]
         ),
         pool.query('SELECT * FROM loans WHERE user_id = $1 AND is_active = true', [userId]),
