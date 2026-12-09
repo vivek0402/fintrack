@@ -10,7 +10,7 @@ const { getCached, setCached } = require('../utils/aiCache');
 const { isPositiveNumber, isValidDateString } = require('../utils/validation');
 const { validateHealthScoreInput, healthReportFingerprint, shapeHealthReport } = require('../utils/healthReport');
 const { detectSpendingSpike, detectForecastWarning } = require('./opportunities');
-const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL, netInvestedSumSQL, investmentFlowSQL } = require('../utils/savingsRate');
+const { isNonSavingsExpense, isRealIncome, nonSpendingExclusionSQL } = require('../utils/savingsRate');
 const { istDateStr: dateStr, istMonthYear, istDayOfMonth, istDaysInMonth, istMonthStart, istPriorMonthStart, mondayOf } = require('../utils/istDate');
 
 const upload = multer({
@@ -1163,9 +1163,9 @@ async function getBriefingData(userId) {
             [userId]
         ),
         pool.query(
-            `SELECT COUNT(*) AS cnt, ${netInvestedSumSQL('t')} AS total
+            `SELECT COUNT(*) AS cnt, COALESCE(SUM(t.amount),0) AS total
              FROM transactions t JOIN categories c ON c.id = t.category_id
-             WHERE t.user_id=$1 AND ${investmentFlowSQL('t')} AND t.date >= $2`,
+             WHERE t.user_id=$1 AND t.type='expense' AND c.is_investment_category = true AND t.date >= $2`,
             [userId, weekAgo]
         ),
         pool.query(
@@ -1202,8 +1202,7 @@ async function getBriefingData(userId) {
         top_opportunity: topOpportunity.rows[0] || null,
         investment_activity_this_week: {
             investment_count: parseInt(invActivity.rows[0]?.cnt || 0),
-            investment_total: Math.max(0, parseFloat(invActivity.rows[0]?.total || 0)),
-            taken_out_total: Math.max(0, -parseFloat(invActivity.rows[0]?.total || 0)),
+            investment_total: parseFloat(invActivity.rows[0]?.total || 0),
             prepayment_count: parseInt(prepayActivity.rows[0]?.cnt || 0),
             prepayment_total: parseFloat(prepayActivity.rows[0]?.total || 0),
         },

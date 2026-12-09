@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent, within } from '@testing-library/react';
 import { renderWithQuery as render } from '@/lib/test-utils';
 
@@ -41,6 +41,7 @@ const props = (over: Partial<MobileHomeProps> = {}): MobileHomeProps => ({
 });
 
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('MobileHome', () => {
     it('shows the sections in the approved order: cards, brief, needs attention, budgets, activity', () => {
@@ -112,6 +113,5 @@ describe('MobileHome', () => {
         fireEvent.click(screen.getByRole('button', { name: /November 2026/ }));
         fireEvent.click(screen.getByRole('button', { name: 'Oct' }));
         expect(onPickMonth).toHaveBeenCalledWith(10, 2026);
-        vi.useRealTimers();
     });
 });
