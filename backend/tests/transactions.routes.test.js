@@ -991,6 +991,7 @@ describe('POST /api/transactions — which entries get the default bank', () => 
     test.each([
         ['UPI saved before the accounts loaded', { payment_method: 'UPI', account_id: null }],
         ['SMS import, no method or account', { source: 'sms' }],
+        ['SMS debit labelled Cash', { source: 'sms', payment_method: 'Cash' }],
         ['cash income', { type: 'income', account_id: null }],
     ])('%s still goes to the default bank', async (_name, body) => {
         expect((await post(body)).account_id).toBe(7);

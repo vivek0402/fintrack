@@ -19,13 +19,15 @@
 //
 // Rows changed (everything else is left alone):
 //   - type = 'expense' with account_id set, and
-//   - payment_method is Cash, Wallet or Credit Card, or credit_card_id is set
+//   - off the bank by the app's shared rule (src/utils/offBankSpend.js):
+//     credit_card_id is set, or payment_method is Cash, Wallet or Credit Card
+//     on a row that is not an SMS or bank statement import (those send no
+//     payment method, so they are stored as 'Cash' although the debit came
+//     from the bank)
 //   - NOT a transfer or card-bill-payment leg (transfer_group_id, or tagged
 //     transfer / credit_card_payment): those name their account on purpose
 //   - NOT a goal contribution or personal-loan leg: those move money between
 //     the user's own pots, where the account can be deliberate
-//   - NOT an SMS import: it sends no payment method, so it is stored as 'Cash'
-//     although the debit came from the bank
 // Income is never touched (the form always sent income without a payment
 // method, so the server stored 'Cash' -- the account there is real).
 //
@@ -33,8 +35,9 @@
 // exactly the planned rows. Idempotent: changed rows no longer have an
 // account_id, so a re-run finds nothing.
 
+const { offBankSpendSQL } = require('../src/utils/offBankSpend');
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NON_BANK_METHODS = ['Cash', 'Wallet', 'Credit Card'];
 
 const CANDIDATES_SQL = `
     SELECT t.id, t.user_id, t.amount, t.payment_method, t.credit_card_id, t.account_id,
@@ -44,13 +47,12 @@ const CANDIDATES_SQL = `
     LEFT JOIN users u ON u.id = t.user_id
     WHERE t.type = 'expense'
       AND t.account_id IS NOT NULL
-      AND (t.payment_method = ANY($1::text[]) OR t.credit_card_id IS NOT NULL)
+      AND ${offBankSpendSQL('t')}
       AND t.transfer_group_id IS NULL
       AND NOT (COALESCE(t.tags, '{}') && ARRAY['transfer','credit_card_payment']::text[])
       AND t.goal_id IS NULL
       AND t.personal_loan_id IS NULL
-      AND t.source IS DISTINCT FROM 'sms'
-      AND ($2::uuid IS NULL OR t.user_id = $2)
+      AND ($1::uuid IS NULL OR t.user_id = $1)
     ORDER BY t.user_id, t.account_id, t.date`;
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -127,7 +129,7 @@ async function main(argv = process.argv.slice(2)) {
     const opts = parseArgs(argv);
     const pool = require('../src/db/pool');
     try {
-        const { rows } = await pool.query(CANDIDATES_SQL, [NON_BANK_METHODS, opts.user]);
+        const { rows } = await pool.query(CANDIDATES_SQL, [opts.user]);
         const plan = buildPlan(rows);
         if (opts.json) process.stdout.write(JSON.stringify({ apply: opts.apply, ...plan }, null, 2) + '\n');
         else console.log(formatPlan(plan, opts));
@@ -147,4 +149,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { parseArgs, buildPlan, formatPlan, applyPlan, CANDIDATES_SQL, NON_BANK_METHODS };
+module.exports = { parseArgs, buildPlan, formatPlan, applyPlan, CANDIDATES_SQL };

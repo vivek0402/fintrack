@@ -1,3 +1,4 @@
+const { offBankSpendSQL } = require('../src/utils/offBankSpend');
 const { parseArgs, buildPlan, formatPlan, applyPlan, CANDIDATES_SQL } = require('../scripts/fix-bank-account-on-cash-and-card');
 
 const rows = [
@@ -32,7 +33,10 @@ describe('fix-bank-account-on-cash-and-card', () => {
         expect(CANDIDATES_SQL).toContain("ARRAY['transfer','credit_card_payment']");
         expect(CANDIDATES_SQL).toContain('t.goal_id IS NULL');
         expect(CANDIDATES_SQL).toContain('t.personal_loan_id IS NULL');
-        expect(CANDIDATES_SQL).toContain("t.source IS DISTINCT FROM 'sms'");
+    });
+
+    test('picks rows with the same off-bank rule the app uses', () => {
+        expect(CANDIDATES_SQL).toContain(`AND ${offBankSpendSQL('t')}`);
     });
 
     test('--apply rolls back unless exactly the planned rows change', async () => {

@@ -2,8 +2,13 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../db/pool');
 const auth = require('../middleware/auth');
+const { offBankSpendSQL } = require('../utils/offBankSpend');
 
 router.use(auth);
+
+// A new default bank picks up the unassigned rows, except money that never
+// touched a bank.
+const LINK_UNASSIGNED_SQL = `UPDATE transactions SET account_id = $1 WHERE user_id = $2 AND account_id IS NULL AND NOT ${offBankSpendSQL()}`;
 
 const STATS_QUERY = `
     SELECT a.*,
@@ -76,7 +81,7 @@ router.post('/', async (req, res) => {
             let linkedCount = 0;
             if (is_default) {
                 const linked = await client.query(
-                    `UPDATE transactions SET account_id = $1 WHERE user_id = $2 AND account_id IS NULL`,
+                    LINK_UNASSIGNED_SQL,
                     [rows[0].id, req.user.id]
                 );
                 linkedCount = linked.rowCount;
@@ -136,7 +141,7 @@ router.patch('/:id', async (req, res) => {
             );
             if (is_default === true) {
                 const linked = await client.query(
-                    `UPDATE transactions SET account_id = $1 WHERE user_id = $2 AND account_id IS NULL`,
+                    LINK_UNASSIGNED_SQL,
                     [req.params.id, req.user.id]
                 );
                 linkedCount = linked.rowCount;
@@ -179,7 +184,7 @@ router.patch('/:id/set-default', async (req, res) => {
                 [req.params.id, req.user.id]
             );
             const linked = await client.query(
-                `UPDATE transactions SET account_id = $1 WHERE user_id = $2 AND account_id IS NULL`,
+                LINK_UNASSIGNED_SQL,
                 [req.params.id, req.user.id]
             );
             linkedCount = linked.rowCount;

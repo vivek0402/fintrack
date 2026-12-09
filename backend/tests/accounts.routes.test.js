@@ -13,6 +13,7 @@ const express = require('express');
 const request = require('supertest');
 const pool = require('../src/db/pool');
 const accountsRouter = require('../src/routes/accounts');
+const { offBankSpendSQL } = require('../src/utils/offBankSpend');
 
 function buildApp() {
     const app = express();
@@ -91,6 +92,28 @@ describe('PATCH /api/accounts/:id/set-default', () => {
         expect(client.query).toHaveBeenCalledWith('ROLLBACK');
         expect(client.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false);
         expect(client.release).toHaveBeenCalled();
+    });
+});
+
+describe('setting a default bank leaves cash and card spending alone', () => {
+    test.each([
+        ['create', () => request(app).post('/api/accounts').send({ name: 'New Account', is_default: true })],
+        ['update', () => request(app).patch('/api/accounts/acc-1').send({ is_default: true })],
+        ['set-default', () => request(app).patch('/api/accounts/acc-1/set-default')],
+    ])('%s backfills only rows that touched a bank', async (_name, send) => {
+        pool.query.mockResolvedValue({ rows: [{ id: 'acc-1' }] });
+        const client = mockClient(async () => ({ rows: [{ id: 'acc-1' }], rowCount: 1 }));
+        pool.connect.mockResolvedValue(client);
+
+        const res = await send();
+
+        expect(res.body.transactions_linked).toBe(1);
+        const backfills = client.query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE transactions'));
+        expect(backfills).toHaveLength(1);
+        const [sql, params] = backfills[0];
+        expect(sql).toContain('user_id = $2 AND account_id IS NULL');
+        expect(sql).toContain(`AND NOT ${offBankSpendSQL()}`);
+        expect(params).toEqual(['acc-1', 'user-123']);
     });
 });
 
