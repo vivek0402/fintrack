@@ -243,7 +243,8 @@ export function BulkOpsPanel({
         <>
             {/* Floating bulk action bar */}
             <div style={{
-                position: 'fixed', bottom: barBottom, left: '50%', transform: 'translateX(-50%)',
+                // Centred with margins: fadeUp animates transform, which would undo a translateX(-50%).
+                position: 'fixed', bottom: barBottom, left: 0, right: 0, margin: '0 auto',
                 zIndex: 990, background: 'var(--glass-sheet-surface)', border: '1px solid var(--glass-border)',
                 backdropFilter: 'var(--glass-blur)', WebkitBackdropFilter: 'var(--glass-blur)',
                 borderRadius: 'var(--radius-lg)', boxShadow: 'var(--glass-edge)',
