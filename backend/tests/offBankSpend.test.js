@@ -35,6 +35,11 @@ describe('auto-posted rows: nobody chose their Cash', () => {
         ['a group split share', { split_id: 4 }],
         ['a group split share whose group was deleted', { tags: ['group-split'] }],
         ['a split-with-friends share', { in_expense_split: true }],
+        ['a tagged transfer leg', { tags: ['transfer'] }],
+        ['a grouped transfer leg', { transfer_group_id: 'g1' }],
+        ['a personal-loan leg', { personal_loan_id: 'l1' }],
+        ['an SMS import', { source: 'sms' }],
+        ['a bank statement import', { source: 'pdf_import' }],
     ];
 
     test.each(markers)('%s may be on the bank', (_name, marker) => {
@@ -45,17 +50,31 @@ describe('auto-posted rows: nobody chose their Cash', () => {
         expect(isOffBankSpend(row({ credit_card_id: 3, ...marker }))).toBe(true);
     });
 
+    test.each(markers)('%s with Wallet or Credit Card was picked by a user: off the bank', (_name, marker) => {
+        expect(isOffBankSpend(row({ payment_method: 'Wallet', ...marker }))).toBe(true);
+        expect(isOffBankSpend(row({ payment_method: 'Credit Card', ...marker }))).toBe(true);
+    });
+
+    test('sms + Wallet and recurring + Wallet are off the bank', () => {
+        expect(isOffBankSpend(row({ source: 'sms', payment_method: 'Wallet' }))).toBe(true);
+        expect(isOffBankSpend(row({ recurring_id: 'r1', payment_method: 'Wallet' }))).toBe(true);
+    });
+
     test('a group alone is no marker: users add their own transactions to groups', () => {
         expect(isOffBankSpend(row({ payment_method: 'Cash', group_id: 2, tags: ['food'] }))).toBe(true);
     });
 
     test('the SQL looks at the same markers', () => {
         const sql = offBankSpendSQL('t');
-        expect(sql).toContain('t.recurring_id IS NULL');
-        expect(sql).toContain('t.split_id IS NULL');
-        expect(sql).toContain("NOT ('group-split' = ANY(COALESCE(t.tags, '{}')))");
-        expect(sql).toContain('NOT EXISTS (SELECT 1 FROM expense_splits es WHERE es.transaction_id = t.id)');
-        expect(sql).not.toContain('group_id');
+        expect(sql).toContain('t.recurring_id IS NOT NULL');
+        expect(sql).toContain('t.split_id IS NOT NULL');
+        expect(sql).toContain("COALESCE(t.tags, '{}') && ARRAY['group-split','transfer']::text[]");
+        expect(sql).toContain('t.transfer_group_id IS NOT NULL');
+        expect(sql).toContain('t.personal_loan_id IS NOT NULL');
+        // = ANY() over an array holding a NULL is NULL, which would poison NOT (...)
+        expect(sql).not.toContain('ANY(');
+        expect(sql).toContain('EXISTS (SELECT 1 FROM expense_splits es WHERE es.transaction_id = t.id)');
+        expect(sql).not.toMatch(/\bgroup_id\b/);
     });
 });
 
@@ -67,6 +86,7 @@ describe('offBankSpendSQL', () => {
         expect(sql).toContain('t.credit_card_id IS NOT NULL');
         expect(sql).toContain("COALESCE(t.payment_method, '')");
         expect(sql).toContain("COALESCE(t.source, '')");
+        expect(sql).toContain("COALESCE(t.payment_method, '') = 'Cash'");
     });
 
     test('defaults to the transactions table', () => {

@@ -983,6 +983,7 @@ describe('POST /api/transactions — which entries get the default bank', () => 
     test.each([
         ['cash', { payment_method: 'Cash', account_id: null }],
         ['wallet', { payment_method: 'Wallet', account_id: null }],
+        ['SMS entry a user marked Wallet', { source: 'sms', payment_method: 'Wallet', account_id: null }],
         ['credit card', { payment_method: 'Credit Card', credit_card_id: 5, account_id: null }],
     ])('%s spending is not charged to a bank', async (_name, body) => {
         expect((await post(body)).account_id).toBeUndefined();

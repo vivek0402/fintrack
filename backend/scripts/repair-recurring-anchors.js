@@ -50,6 +50,15 @@ const ITEMS_SQL = `
     ORDER BY user_id, id
 `;
 
+// An unlinked transaction `t` that looks like a posting of recurring item `r`
+// (same user, dated up to the next due date): the cron copies these fields.
+// Also used by fix-bank-account-on-cash-and-card.js.
+const UNLINKED_POSTING_MATCH_SQL = `t.recurring_id IS NULL
+                   AND t.type = r.type AND t.amount = r.amount
+                   AND t.description = r.description
+                   AND t.category_id IS NOT DISTINCT FROM r.category_id
+                   AND t.notes IS NOT DISTINCT FROM r.notes`;
+
 // Every posting of an item, oldest first: rows linked by recurring_id
 // (postings since migration 077), plus older unlinked rows that match the
 // item exactly. Only the date is needed; a LATERAL keeps it one query.
@@ -60,11 +69,7 @@ const POSTINGS_SQL = `
         SELECT t.date FROM transactions t
         WHERE t.user_id = r.user_id AND t.date <= r.next_due_date
           AND (t.recurring_id = r.id
-               OR (t.recurring_id IS NULL
-                   AND t.type = r.type AND t.amount = r.amount
-                   AND t.description = r.description
-                   AND t.category_id IS NOT DISTINCT FROM r.category_id
-                   AND t.notes IS NOT DISTINCT FROM r.notes))
+               OR (${UNLINKED_POSTING_MATCH_SQL}))
     ) t ON true
     WHERE r.frequency = 'monthly' AND r.is_active = true
       AND ($1::uuid IS NULL OR r.user_id = $1)
@@ -215,4 +220,4 @@ if (require.main === module) {
     main().catch(err => { console.error(err.message); process.exitCode = 1; });
 }
 
-module.exports = { planRecurringRepairs, parseArgs, monthsBetween, UPDATE_SQL };
+module.exports = { planRecurringRepairs, parseArgs, monthsBetween, UPDATE_SQL, UNLINKED_POSTING_MATCH_SQL };

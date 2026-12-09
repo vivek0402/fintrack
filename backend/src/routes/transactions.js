@@ -229,7 +229,7 @@ router.post('/', async (req, res) => {
 
         // No account chosen: fall back to the default bank, unless this was paid
         // in a way that doesn't touch one. Callers that send no payment method
-        // still get the default, as do SMS imports (real bank debits).
+        // still get the default.
         const useDefaultBank = !account_id
             && !isOffBankSpend({ type, payment_method, credit_card_id, source: txSource });
 
