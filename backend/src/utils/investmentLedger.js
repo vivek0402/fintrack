@@ -92,17 +92,24 @@ async function insertLinkedTransaction(client, { userId, type, amount, descripti
     return rows[0];
 }
 
-// Locks the ledger row and its holding, and returns them with every later entry.
+// Locks the holding and the ledger row, and returns them with every later entry.
+// Holding first: changing one entry rewrites later ones, so two requests on the
+// same holding would deadlock if each locked its own ledger row first.
 async function lockLedgerEntry(client, userId, ledgerId) {
+    const { rows: [ref] } = await client.query(
+        'SELECT investment_id FROM investment_transactions WHERE id = $1 AND user_id = $2',
+        [ledgerId, userId]
+    );
+    if (!ref) return null;
+    const { rows: [holding] } = await client.query(
+        'SELECT * FROM investments WHERE id = $1 AND user_id = $2 FOR UPDATE',
+        [ref.investment_id, userId]
+    );
     const { rows: [entry] } = await client.query(
         'SELECT * FROM investment_transactions WHERE id = $1 AND user_id = $2 FOR UPDATE',
         [ledgerId, userId]
     );
-    if (!entry) return null;
-    const { rows: [holding] } = await client.query(
-        'SELECT * FROM investments WHERE id = $1 AND user_id = $2 FOR UPDATE',
-        [entry.investment_id, userId]
-    );
+    if (!holding || !entry) return null;
     const { rows: entries } = await client.query(
         'SELECT * FROM investment_transactions WHERE investment_id = $1 AND seq >= $2 ORDER BY seq',
         [entry.investment_id, entry.seq]

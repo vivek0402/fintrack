@@ -16,6 +16,17 @@ ALTER TABLE transactions
 CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_investment_txn
   ON transactions(investment_transaction_id) WHERE investment_transaction_id IS NOT NULL;
 
--- A fully sold holding stays, with its history, at 0 units.
+-- A fully sold holding stays, with its history, at 0 units. Drop the old
+-- "units > 0" check whatever it is called: left behind, every full sale fails.
+DO $$
+DECLARE c RECORD;
+BEGIN
+  FOR c IN SELECT conname FROM pg_constraint
+           WHERE conrelid = 'investments'::regclass AND contype = 'c'
+             AND pg_get_constraintdef(oid) LIKE '%units > %'
+  LOOP
+    EXECUTE format('ALTER TABLE investments DROP CONSTRAINT %I', c.conname);
+  END LOOP;
+END $$;
 ALTER TABLE investments DROP CONSTRAINT IF EXISTS investments_units_check;
 ALTER TABLE investments ADD CONSTRAINT investments_units_check CHECK (units >= 0);

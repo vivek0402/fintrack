@@ -243,6 +243,7 @@ describe('POST /api/transactions with investment_details', () => {
 });
 
 const ledgerHandlers = ({ holding, entries, saleRows = [] }) => [
+    [/SELECT investment_id FROM investment_transactions/, [{ investment_id: 'inv-1' }]],
     [/FROM investment_transactions WHERE id = \$1/, [entries[0]]],
     [/FROM investments WHERE id = \$1/, [holding]],
     [/FROM investment_transactions WHERE investment_id/, entries],
@@ -289,6 +290,22 @@ describe('DELETE /api/transactions/:id on a linked row', () => {
         expect(res.body.error).toMatch(message);
         expect(ran(client, /^ROLLBACK/)).toHaveLength(1);
         expect(ran(client, /^COMMIT|UPDATE investments|DELETE FROM investment_transactions/)).toHaveLength(0);
+    });
+
+    // Two deletes on one holding must queue, not deadlock: every path takes the
+    // holding before any of its ledger rows.
+    test('locks the holding before the ledger row', async () => {
+        const client = fakeClient([
+            [/^DELETE FROM transactions WHERE id/, [deleted]],
+            ...ledgerHandlers({
+                holding: { id: 'inv-1', units: '20.000000', purchase_price_per_unit: '150.00' },
+                entries: [entry('led-1', 'buy', 10, 200, 100)],
+            }),
+        ]);
+        await del();
+        const locks = client.query.mock.calls.map(([sql]) => sql).filter(sql => /FOR UPDATE/.test(sql));
+        expect(locks[0]).toMatch(/FROM investments /);
+        expect(locks[1]).toMatch(/FROM investment_transactions /);
     });
 
     test('an unlinked row never touches holdings', async () => {
