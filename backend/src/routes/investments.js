@@ -128,7 +128,7 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ error: 'current_nav_or_price must be 0 or greater.' });
         if (!isValidDateString(purchase_date))
             return res.status(400).json({ error: 'purchase_date must be a valid date (YYYY-MM-DD).' });
-        if (new Date(purchase_date) > new Date())
+        if (purchase_date.slice(0, 10) > istDateStr())
             return res.status(400).json({ error: 'purchase_date cannot be in the future.' });
 
         const insertHolding = (db) => db.query(

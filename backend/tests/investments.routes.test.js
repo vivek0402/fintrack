@@ -50,6 +50,24 @@ beforeEach(() => {
 describe('POST /api/investments', () => {
     afterEach(() => pool.query.mockReset());
 
+    // 20:00 UTC on 9 Dec is 01:30 on 10 Dec in India.
+    test.each([
+        ['2026-12-10', 201],
+        ['2026-12-11', 400],
+    ])('judges purchase_date %s against the IST date, not UTC', async (purchase_date, status) => {
+        jest.useFakeTimers({ now: new Date('2026-12-09T20:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
+        try {
+            pool.query.mockResolvedValue({ rows: [makeInvestment({ purchase_date })] });
+            const res = await request(buildApp()).post('/api/investments').send({
+                type: 'mutual_fund', name: 'Test Fund', units: 10,
+                purchase_price_per_unit: 100, current_nav_or_price: 120, purchase_date,
+            });
+            expect(res.status).toBe(status);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('creates a valid investment and returns computed fields', async () => {
         const row = makeInvestment();
         pool.query.mockResolvedValueOnce({ rows: [row] });
