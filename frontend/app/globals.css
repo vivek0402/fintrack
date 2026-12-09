@@ -114,6 +114,9 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, summary:fo
    borders/text) if the inline theme-setting script in layout.tsx fails to
    set data-theme (e.g. localStorage throws in a sandboxed WebView). ── */
 :root, [data-theme="dark"] {
+  /* Tells the browser to draw its own controls (dropdown lists, date pickers,
+     scrollbars) dark. Without it they come out white under our near-white text. */
+  color-scheme: dark;
   --bg-base: #0a0a0a;
   --bg-surface-1: #111111;
   --bg-surface-2: #1a1a1a;
@@ -216,6 +219,7 @@ button:focus-visible, a:focus-visible, [role="button"]:focus-visible, summary:fo
 
 /* ── LIGHT THEME ──────────────────────────────────────────────────────────── */
 [data-theme="light"] {
+  color-scheme: light;
   --bg-base: #f8f8f8;
   --bg-surface-1: #ffffff;
   --bg-surface-2: #f3f3f3;
