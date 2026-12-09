@@ -150,6 +150,13 @@ describe('sell or withdraw', () => {
         await waitFor(() => expect(mocked(investmentAPI.getAll).mock.calls.length).toBeGreaterThan(1));
     });
 
+    it('keeps a sensible title while closing', async () => {
+        await openSell();
+        click('Cancel');
+        expect(screen.queryByText(/undefined/)).toBeNull();
+        expect(screen.queryByText('Units to sell (you have 0)')).toBeNull();
+    });
+
     it('sends no account when the money did not go into a bank', async () => {
         await openSell();
         type('sell-units', '1');

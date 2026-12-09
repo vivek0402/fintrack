@@ -214,6 +214,9 @@ export default function InvestmentsPage() {
         setSellForm(null);
     };
 
+    // Drops the sell form too, so the closing dialog never shows it without a holding.
+    const closeHolding = () => { setActiveInvestment(null); setSellForm(null); };
+
     // ── Sell / withdraw ─────────────────────────────────────────────────────
 
     const openSell = () => {
@@ -251,8 +254,7 @@ export default function InvestmentsPage() {
         try {
             await investmentAPI.sell(activeInvestment.id, { units: sellUnits, price_per_unit: price, date: sellForm.date, account_id: sellBank?.id });
             if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
-            setActiveInvestment(null);
-            setSellForm(null);
+            closeHolding();
             toast.success('Sale recorded');
             fetchData();
         } catch (err: any) {
@@ -590,11 +592,11 @@ export default function InvestmentsPage() {
             </Modal>
 
             {/* ═══ UPDATE PRICE MODAL (and its sell form) ═══ */}
-            <Modal isOpen={!!activeInvestment} onClose={() => setActiveInvestment(null)} maxWidth="380px"
+            <Modal isOpen={!!activeInvestment} onClose={closeHolding} maxWidth="380px"
                 title={sellForm ? `${activeInvestment?.name}: sell or withdraw` : activeInvestment?.name || 'Update investment'}
                 footer={
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                        <Button type="button" variant="secondary" onClick={() => setActiveInvestment(null)}>Cancel</Button>
+                        <Button type="button" variant="secondary" onClick={closeHolding}>Cancel</Button>
                         {sellForm
                             ? <Button key="sell" type="submit" form="sell-form" isLoading={sellLoading}>{sellUnits > 0 ? `Sell ${sellUnits} unit${sellUnits === 1 ? '' : 's'}` : 'Sell units'}</Button>
                             : <Button key="price" type="submit" form="update-price-form" isLoading={priceLoading}>Save price</Button>}
