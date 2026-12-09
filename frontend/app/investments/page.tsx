@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Briefcase } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import { investmentAPI, CreateInvestmentPayload } from '@/lib/api';
+import { chipStyle, chipRow } from '@/lib/chipStyle';
 import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, Stat } from '@/components/ui/CardParts';
 import { ProgressBar } from '@/components/ui/ProgressBar';
@@ -19,7 +20,7 @@ import { fmt } from '@/lib/utils';
 import { type, truncate } from '@/lib/typography';
 import { groupHoldings, largestHolding, liveCount, signedMoney, signedPct, gainText, updatedLabel } from '@/lib/investments';
 import { useQueryClient } from '@tanstack/react-query';
-import { useUserQuery } from '@/hooks/queries';
+import { useUserQuery, useAccounts } from '@/hooks/queries';
 
 const NO_INVESTMENTS: Investment[] = [];
 
@@ -30,9 +31,10 @@ const errSt: React.CSSProperties = { ...type.meta, color: 'var(--color-exp-text)
 const inset: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px var(--space-3)', padding: '6px var(--space-3)', borderRadius: 'var(--radius-md)', background: 'var(--glass-fill-1)' };
 const rowSt: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 'var(--space-3)', cursor: 'pointer', borderRadius: 'var(--radius-md)', minWidth: 0 };
 
-const today = () => new Date().toISOString().split('T')[0];
+// The date in India. toISOString() is UTC, a day behind before 5:30am.
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-const emptyForm = {
+const emptyForm = () => ({
     type: 'mutual_fund',
     name: '',
     ticker_or_folio: '',
@@ -41,7 +43,31 @@ const emptyForm = {
     current_nav_or_price: '',
     purchase_date: today(),
     account_label: '',
-};
+});
+
+type FormField = keyof ReturnType<typeof emptyForm>;
+
+/** One choice among a few, as chips. */
+function ChipChoice<T>({ labelId, label, options, value, onChange }: {
+    labelId: string;
+    label: string;
+    options: { value: T; label: string }[];
+    value: T;
+    onChange: (next: T) => void;
+}) {
+    return (
+        <>
+            <span id={labelId} style={labelSt}>{label}</span>
+            <div role="group" aria-labelledby={labelId} style={chipRow}>
+                {options.map(o => (
+                    <button key={String(o.value)} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)} style={chipStyle(o.value === value)}>
+                        <span style={truncate}>{o.label}</span>
+                    </button>
+                ))}
+            </div>
+        </>
+    );
+}
 
 const onKeyActivate = (fn: () => void) => (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
@@ -65,6 +91,8 @@ export default function InvestmentsPage() {
     const [showAdd, setShowAdd] = useState(false);
     const [showCamsImport, setShowCamsImport] = useState(false);
     const [form, setForm] = useState(emptyForm);
+    // Bank the new holding was paid from; null = it was already owned.
+    const [paidFrom, setPaidFrom] = useState<number | null>(null);
     const [formErrors, setFormErrors] = useState<Record<string, string>>({});
     const [formLoading, setFormLoading] = useState(false);
 
@@ -73,6 +101,17 @@ export default function InvestmentsPage() {
     const [priceError, setPriceError] = useState('');
     const [priceLoading, setPriceLoading] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
+    // Non-null while the price dialog is showing the sell form instead.
+    const [sellForm, setSellForm] = useState<{ units: string; price: string; date: string } | null>(null);
+    // undefined = the default bank, null = not into a bank.
+    const [sellTo, setSellTo] = useState<number | null | undefined>(undefined);
+    const [sellErrors, setSellErrors] = useState<Record<string, string>>({});
+    const [sellLoading, setSellLoading] = useState(false);
+
+    const accounts = useAccounts().data;
+    // Default bank first.
+    const banks = [...(accounts ?? [])].sort((a, b) => Number(b.is_default) - Number(a.is_default));
+
     const [searchQuery, setSearchQuery] = useState('');
     const [pendingDelete, setPendingDelete] = useState<Set<string>>(new Set());
 
@@ -85,7 +124,7 @@ export default function InvestmentsPage() {
 
     // ── Add Investment ──────────────────────────────────────────────────────
 
-    const validateField = (name: keyof typeof emptyForm, value: string): string => {
+    const validateField = (name: FormField, value: string): string => {
         switch (name) {
             case 'name':
                 return value.trim() ? '' : 'Name is required.';
@@ -103,7 +142,7 @@ export default function InvestmentsPage() {
             }
             case 'purchase_date':
                 if (!value) return 'Purchase date is required.';
-                return new Date(value) > new Date() ? 'Date cannot be in the future.' : '';
+                return value > today() ? 'Date cannot be in the future.' : '';
             default:
                 return '';
         }
@@ -118,14 +157,14 @@ export default function InvestmentsPage() {
         return errors;
     };
 
-    const handleFieldBlur = (name: keyof typeof emptyForm) => {
+    const handleFieldBlur = (name: FormField) => {
         setFormErrors(prev => ({ ...prev, [name]: validateField(name, form[name]) }));
     };
 
     // Re-validates on every keystroke only once a field already has a visible
     // error, so it clears live as soon as the value becomes valid instead of
     // waiting for the next blur.
-    const handleFieldChange = (name: keyof typeof emptyForm, value: string) => {
+    const handleFieldChange = (name: FormField, value: string) => {
         setForm(prev => ({ ...prev, [name]: value }));
         setFormErrors(prev => (prev[name] ? { ...prev, [name]: validateField(name, value) } : prev));
     };
@@ -148,11 +187,13 @@ export default function InvestmentsPage() {
                 purchase_date: form.purchase_date,
                 ticker_or_folio: form.ticker_or_folio.trim() || undefined,
                 account_label: form.account_label.trim() || undefined,
+                paid_from_account_id: paidFrom ?? undefined,
             };
             await investmentAPI.create(payload);
             if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
             setShowAdd(false);
-            setForm(emptyForm);
+            setForm(emptyForm());
+            setPaidFrom(null);
             setFormErrors({});
             toast.success('Investment added');
             fetchData();
@@ -170,6 +211,57 @@ export default function InvestmentsPage() {
         setPriceValue(String(inv.current_nav_or_price));
         setPriceError('');
         setConfirmDelete(false);
+        setSellForm(null);
+    };
+
+    // ── Sell / withdraw ─────────────────────────────────────────────────────
+
+    const openSell = () => {
+        if (!activeInvestment) return;
+        setSellForm({ units: '', price: String(Number(activeInvestment.current_nav_or_price)), date: today() });
+        setSellTo(undefined);
+        setSellErrors({});
+    };
+
+    const sellBank = sellTo === null ? undefined : banks.find(b => b.id === sellTo) ?? banks[0];
+    const held = Number(activeInvestment?.units ?? 0);
+    // Units are stored to 6 decimals.
+    const sellUnits = sellForm ? Math.round(Number(sellForm.units) * 1e6) / 1e6 : 0;
+
+    const setSellField = (name: 'units' | 'price' | 'date', value: string) => {
+        setSellForm(prev => prev && { ...prev, [name]: value });
+        setSellErrors(prev => ({ ...prev, [name]: '' }));
+    };
+
+    const handleSell = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!activeInvestment || !sellForm) return;
+        const price = parseFloat(sellForm.price);
+        const errors: Record<string, string> = {};
+        if (!(sellUnits > 0)) errors.units = 'Units must be greater than 0.';
+        else if (sellUnits > held) errors.units = `You only have ${held} units.`;
+        if (!Number.isFinite(price) || price < 0) errors.price = 'Must be 0 or greater.';
+        if (!sellForm.date) errors.date = 'Date is required.';
+        else if (sellForm.date > today()) errors.date = 'Date cannot be in the future.';
+        setSellErrors(errors);
+        if (Object.keys(errors).length > 0) return;
+        if (!navigator.onLine) { toast.error("You're offline — try again when connected"); return; }
+
+        setSellLoading(true);
+        try {
+            await investmentAPI.sell(activeInvestment.id, { units: sellUnits, price_per_unit: price, date: sellForm.date, account_id: sellBank?.id });
+            if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
+            setActiveInvestment(null);
+            setSellForm(null);
+            toast.success('Sale recorded');
+            fetchData();
+        } catch (err: any) {
+            const message = err.response?.data?.error || 'Failed to record the sale.';
+            if (err.response?.data?.code === 'INSUFFICIENT_UNITS') setSellErrors({ units: message });
+            else toast.error(message);
+        } finally {
+            setSellLoading(false);
+        }
     };
 
     const handlePriceSubmit = async (e: React.FormEvent) => {
@@ -228,7 +320,7 @@ export default function InvestmentsPage() {
         }, 4000);
     };
 
-    const openAdd = () => { setShowAdd(true); setFormErrors({}); };
+    const openAdd = () => { setShowAdd(true); setFormErrors({}); setPaidFrom(null); };
 
     // ── Derived ─────────────────────────────────────────────────────────────
 
@@ -326,7 +418,7 @@ export default function InvestmentsPage() {
                         icon={Briefcase}
                         title="No investments tracked yet"
                         subtitle="Add your first holding to start tracking your portfolio."
-                        action={<Button onClick={() => setShowAdd(true)}>Add investment</Button>}
+                        action={<Button onClick={openAdd}>Add investment</Button>}
                     />
                 ) : (
                     <>
@@ -483,18 +575,63 @@ export default function InvestmentsPage() {
                         <label htmlFor="inv-account" style={labelSt}>Account label (optional)</label>
                         <input id="inv-account" style={inputSt} value={form.account_label} onChange={e => setForm({ ...form, account_label: e.target.value })} placeholder="e.g. Zerodha, HDFC Demat…" />
                     </div>
+                    {banks.length > 0 && (
+                        <div>
+                            <ChipChoice labelId="inv-source-label" label="Where did the money come from?" value={paidFrom} onChange={setPaidFrom}
+                                options={[{ value: null, label: 'I already owned this' }, ...banks.map(b => ({ value: b.id as number | null, label: `Paid from ${b.name}` }))]} />
+                            <p style={{ ...type.meta, margin: '8px 0 0' }}>
+                                {paidFrom === null
+                                    ? "Your bank and this month's totals stay as they are."
+                                    : `${fmt((Number(form.units) || 0) * (Number(form.purchase_price_per_unit) || 0))} comes out of ${banks.find(b => b.id === paidFrom)?.name} and counts as Invested.`}
+                            </p>
+                        </div>
+                    )}
                 </form>
             </Modal>
 
-            {/* ═══ UPDATE PRICE MODAL ═══ */}
-            <Modal isOpen={!!activeInvestment} onClose={() => setActiveInvestment(null)} title={activeInvestment?.name || 'Update investment'} maxWidth="380px"
+            {/* ═══ UPDATE PRICE MODAL (and its sell form) ═══ */}
+            <Modal isOpen={!!activeInvestment} onClose={() => setActiveInvestment(null)} maxWidth="380px"
+                title={sellForm ? `${activeInvestment?.name}: sell or withdraw` : activeInvestment?.name || 'Update investment'}
                 footer={
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                         <Button type="button" variant="secondary" onClick={() => setActiveInvestment(null)}>Cancel</Button>
-                        <Button type="submit" form="update-price-form" isLoading={priceLoading}>Save price</Button>
+                        {sellForm
+                            ? <Button key="sell" type="submit" form="sell-form" isLoading={sellLoading}>{sellUnits > 0 ? `Sell ${sellUnits} unit${sellUnits === 1 ? '' : 's'}` : 'Sell units'}</Button>
+                            : <Button key="price" type="submit" form="update-price-form" isLoading={priceLoading}>Save price</Button>}
                     </div>
                 }
             >
+                {sellForm ? (
+                    <form id="sell-form" onSubmit={handleSell} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div>
+                            <label htmlFor="sell-units" style={labelSt}>Units to sell (you have {held})</label>
+                            <input id="sell-units" type="number" min="0" step="any" style={inputSt} value={sellForm.units} onChange={e => setSellField('units', e.target.value)} autoFocus />
+                            {sellErrors.units && <p style={errSt}>{sellErrors.units}</p>}
+                        </div>
+                        <div>
+                            <label htmlFor="sell-price" style={labelSt}>Price per unit</label>
+                            <input id="sell-price" type="number" min="0" step="any" style={inputSt} value={sellForm.price} onChange={e => setSellField('price', e.target.value)} />
+                            {sellErrors.price && <p style={errSt}>{sellErrors.price}</p>}
+                        </div>
+                        <div>
+                            <label htmlFor="sell-date" style={labelSt}>Date</label>
+                            <input id="sell-date" type="date" max={today()} style={inputSt} value={sellForm.date} onChange={e => setSellField('date', e.target.value)} />
+                            {sellErrors.date && <p style={errSt}>{sellErrors.date}</p>}
+                        </div>
+                        {banks.length > 0 && (
+                            <div>
+                                <ChipChoice labelId="sell-to-label" label="Where did the money go?" value={sellBank?.id ?? null} onChange={setSellTo}
+                                    options={[...banks.map(b => ({ value: b.id as number | null, label: `Into ${b.name}` })), { value: null, label: 'Not into a bank' }]} />
+                                <p style={{ ...type.meta, margin: '8px 0 0' }}>
+                                    {sellBank
+                                        ? `${fmt(sellUnits * (Number(sellForm.price) || 0))} goes into ${sellBank.name}. It lowers Invested; it is not income.`
+                                        : 'Your bank stays as it is.'}
+                                </p>
+                            </div>
+                        )}
+                    </form>
+                ) : (
+                <>
                 <form id="update-price-form" onSubmit={handlePriceSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div>
                         <label htmlFor="inv-price" style={labelSt}>Current NAV or price</label>
@@ -503,9 +640,10 @@ export default function InvestmentsPage() {
                     </div>
                 </form>
 
-                <div style={{ marginTop: 'var(--space-4)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--glass-border)' }}>
+                <div style={{ marginTop: 'var(--space-4)', paddingTop: 'var(--space-4)', borderTop: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--space-2)' }}>
+                    <TextAction onClick={openSell}>Sell or withdraw</TextAction>
                     {confirmDelete ? (
-                        <div style={inset}>
+                        <div style={{ ...inset, alignSelf: 'stretch' }}>
                             <span style={{ ...type.meta, flex: '1 1 160px', color: 'var(--text-primary)' }}>Delete this holding?</span>
                             <span style={{ display: 'flex', gap: 'var(--space-3)' }}>
                                 <TextAction tone="danger" onClick={handleDelete}>Delete holding</TextAction>
@@ -516,6 +654,8 @@ export default function InvestmentsPage() {
                         <TextAction tone="danger" onClick={() => setConfirmDelete(true)}>Delete this holding</TextAction>
                     )}
                 </div>
+                </>
+                )}
             </Modal>
         </>
     );

@@ -64,3 +64,12 @@ describe('removeTransactionsFromCache', () => {
         expect(list(qc, {})).toEqual([]);
     });
 });
+
+describe('a transaction linked to a holding', () => {
+    it('keeps its link in the cached lists after an edit', () => {
+        const qc = seed();
+        qc.setQueryData(['transactions', 'u1', aug], [{ ...coffee, investment_transaction_id: 'l1' }]);
+        upsertTransactionInCache(qc, { ...coffee, amount: '300' });
+        expect(list(qc, aug)![0]).toMatchObject({ amount: '300', investment_transaction_id: 'l1' });
+    });
+});

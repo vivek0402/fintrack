@@ -102,3 +102,60 @@ describe('BulkOpsPanel bulk delete', () => {
         expect(props.onRefresh).toHaveBeenCalled();
     });
 });
+
+const SOLD_SINCE = 'Some of these units have been sold since this purchase. Delete the sale first, then delete this.';
+const refusal = { response: { status: 409, data: { error: SOLD_SINCE, code: 'SOLD_SINCE' } } };
+const mockDelete = () => transactionsAPI.delete as ReturnType<typeof vi.fn>;
+
+describe('BulkOpsPanel and transactions linked to a holding', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.clearAllMocks();
+        mockDelete().mockResolvedValue({});
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const linked = { id: 'tx-1', description: 'Bought TCS', type: 'expense', investment_transaction_id: 'l1' };
+
+    it('does not offer Split for a linked row, and says why', () => {
+        renderPanel({ selectedIds: new Set(['tx-1']), allTransactions: [linked] });
+        expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+        expect(screen.getByText("Transactions linked to a holding can't be split.")).toBeTruthy();
+    });
+
+    it('offers Split for an ordinary row, with no note', () => {
+        renderPanel({ selectedIds: new Set(['tx-2']), allTransactions: [linked, { id: 'tx-2', description: 'Coffee' }] });
+        expect(screen.getByRole('button', { name: 'Split' })).toBeTruthy();
+        expect(screen.queryByText(/linked to a holding/)).toBeNull();
+    });
+
+    it("removes what was deleted, restores what was refused and shows the server's reason", async () => {
+        mockDelete().mockImplementation((id: string) => (id === 'tx-1' ? Promise.reject(refusal) : Promise.resolve({})));
+        const props = renderPanel();
+        confirmBulkDelete();
+        await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+
+        expect(props.onRemoveIds).toHaveBeenCalledWith(['tx-2']);
+        const restore = (props.onPendingDeleteChange as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0];
+        expect(restore(new Set(['tx-1', 'tx-2']))).toEqual(new Set());
+        expect(toast.error).toHaveBeenCalledWith(`1 of 2 not deleted. ${SOLD_SINCE}`, expect.any(Number));
+        expect(props.onRefresh).toHaveBeenCalled();
+    });
+
+    it('deletes sales before purchases, so selecting both works', async () => {
+        const order: string[] = [];
+        let saleGone = false;
+        mockDelete().mockImplementation(async (id: string) => {
+            order.push(id);
+            if (id === 'tx-1' && !saleGone) throw refusal;
+            if (id === 'tx-2') { await Promise.resolve(); saleGone = true; }
+            return {};
+        });
+        renderPanel({ allTransactions: [linked, { id: 'tx-2', description: 'Sold TCS', type: 'income', investment_transaction_id: 'l2' }] });
+        confirmBulkDelete();
+        await act(async () => { await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS); });
+
+        expect(order).toEqual(['tx-2', 'tx-1']);
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+});

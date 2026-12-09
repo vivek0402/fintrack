@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/Input';
 import { Rows, TextAction, TONE_TEXT } from '@/components/ui/CardParts';
 import { type } from '@/lib/typography';
 import { splitSummary, formatSplitSentence } from '@/lib/bulkOps';
+import { deleteRefusal, REFUSAL_TOAST_MS } from '@/lib/deleteRefusal';
 
 interface Props {
     selectedIds: Set<string>;
@@ -42,7 +43,9 @@ export function BulkOpsPanel({
     const count = selectedIds.size;
     const plural = count !== 1 ? 's' : '';
     const selectedTxs = allTransactions.filter(tx => selectedIds.has(tx.id));
-    const splitTx = count === 1 ? selectedTxs[0] : null;
+    // Splitting deletes the original, which would take its units off the holding.
+    const hasLinked = selectedTxs.some(tx => tx.investment_transaction_id);
+    const splitTx = count === 1 && !hasLinked ? selectedTxs[0] : null;
 
     const [bulkCatOpen, setBulkCatOpen]     = useState(false);
     const [bulkTagOpen, setBulkTagOpen]     = useState(false);
@@ -147,18 +150,28 @@ export function BulkOpsPanel({
             onPendingDeleteChange(prev => { const s = new Set(prev); ids.forEach(id => s.delete(id)); return s; });
         });
 
+        // A purchase can't be deleted while a sale depends on its units, so
+        // sales go first.
+        const sales = new Set(selectedTxs.filter(tx => tx.investment_transaction_id && tx.type === 'income').map(tx => tx.id));
+
         setTimeout(() => batchTransactionWrites(async () => {
             if (cancelled) return;
-            try {
-                await Promise.all(ids.map(id => transactionsAPI.delete(id)));
-                onRemoveIds(ids);
-                onPendingDeleteChange(prev => { const s = new Set(prev); ids.forEach(id => s.delete(id)); return s; });
-                onRefresh();
-            } catch {
-                onPendingDeleteChange(prev => { const s = new Set(prev); ids.forEach(id => s.delete(id)); return s; });
-                toast.error('Some deletions failed. Refreshing.');
-                onRefresh();
+            const deleted: string[] = [];
+            const failures: unknown[] = [];
+            for (const group of [ids.filter(id => sales.has(id)), ids.filter(id => !sales.has(id))]) {
+                const results = await Promise.allSettled(group.map(id => transactionsAPI.delete(id)));
+                results.forEach((r, i) => {
+                    if (r.status === 'fulfilled') deleted.push(group[i]);
+                    else failures.push(r.reason);
+                });
             }
+            // Out of the cache before un-hiding; whatever was not deleted comes back.
+            if (deleted.length) onRemoveIds(deleted);
+            onPendingDeleteChange(prev => { const s = new Set(prev); ids.forEach(id => s.delete(id)); return s; });
+            const refusals = [...new Set(failures.map(deleteRefusal).filter(Boolean))];
+            if (refusals.length) toast.error(`${failures.length} of ${ids.length} not deleted. ${refusals.join(' ')}`, REFUSAL_TOAST_MS);
+            else if (failures.length) toast.error('Some deletions failed. Refreshing.');
+            onRefresh();
         }), 4200);
     };
 
@@ -194,12 +207,12 @@ export function BulkOpsPanel({
             }
             try {
                 await transactionsAPI.delete(splitTx.id);
-            } catch {
+            } catch (err) {
                 // Creates succeeded but deleting the original failed: roll back the
                 // new lines instead of leaving the user with duplicated transactions.
                 try {
                     await Promise.all(createdIds.map(id => transactionsAPI.delete(id)));
-                    toast.error('Split failed. No changes were made. Try again.');
+                    toast.error(deleteRefusal(err) ?? 'Split failed. No changes were made. Try again.');
                 } catch {
                     toast.error(`Split partially failed. Check transaction "${splitTx.description}" (${splitTx.date}) for duplicates.`);
                 }
@@ -249,10 +262,13 @@ export function BulkOpsPanel({
                         <span style={{ flex: 1 }} />
                         <TextAction onClick={openCategorize}>Categorize</TextAction>
                         <TextAction onClick={() => setBulkTagOpen(true)}>Tag</TextAction>
-                        {count === 1 && <TextAction onClick={openSplit}>Split</TextAction>}
+                        {splitTx && <TextAction onClick={openSplit}>Split</TextAction>}
                         <TextAction onClick={handleBulkExport} aria-label="Export selected">Export</TextAction>
                         <TextAction tone="danger" onClick={() => setBulkDeleteOpen(true)} aria-label="Delete selected">Delete</TextAction>
                         <TextAction quiet onClick={onExit} aria-label="Cancel">Done</TextAction>
+                        {hasLinked && (
+                            <p style={{ ...type.meta, margin: 0, flexBasis: '100%' }}>Transactions linked to a holding can&apos;t be split.</p>
+                        )}
                     </>
                 )}
             </div>

@@ -655,3 +655,35 @@ describe('entry dated before the bank balance date', () => {
         expect(screen.queryByTestId('balance-date-note')).toBeNull();
     });
 });
+
+describe('editing a transaction linked to a holding', () => {
+    const NOTE = 'Linked to a holding. To change this, delete it and add it again.';
+    const row = { id: 't1', type: 'expense' as const, amount: '1000', description: 'Bought TCS', date: '2026-08-10', category_id: 'c1', category_name: 'Food' };
+    const typeButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Transaction type"] button'));
+    const categoryButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-labelledby="tx-category-label"] button'));
+
+    it('locks type and category and says why', async () => {
+        invalidateCategories(); // earlier tests leave another list cached
+        open({ transaction: { ...row, investment_transaction_id: 'l1' } });
+        expect(screen.getByText(NOTE)).toBeTruthy();
+        expect(typeButtons().every(b => b.disabled)).toBe(true);
+        await waitFor(() => expect(categoryButtons().map(b => b.textContent)).toEqual(['Food']));
+        expect(categoryButtons()[0].disabled).toBe(true);
+        expect(document.querySelector('[aria-label="More categories"]')).toBeNull();
+    });
+
+    it('still saves the rest, with type and category unchanged', async () => {
+        open({ transaction: { ...row, investment_transaction_id: 'l1' } });
+        fireEvent.change(amountField(), { target: { value: '1100' } });
+        submit();
+        await waitFor(() => expect(transactionsAPI.update).toHaveBeenCalledWith('t1',
+            expect.objectContaining({ amount: 1100, type: 'expense', category_id: 'c1' })));
+    });
+
+    it('leaves an ordinary transaction editable', () => {
+        open({ transaction: row });
+        expect(screen.queryByText(NOTE)).toBeNull();
+        expect(typeButtons().some(b => b.disabled)).toBe(false);
+        expect(document.querySelector('[aria-label="More categories"]')).toBeTruthy();
+    });
+});

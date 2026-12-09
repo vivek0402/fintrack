@@ -174,6 +174,8 @@ export interface CreateInvestmentPayload {
     purchase_date: string;
     account_label?: string;
     notes?: string;
+    /** Bank account the money came out of; omit for something already owned. */
+    paid_from_account_id?: number;
 }
 
 export interface InvestmentDetailsPayload {
@@ -187,12 +189,21 @@ export interface InvestmentDetailsPayload {
     notes?: string;
 }
 
+export interface SellInvestmentPayload {
+    units: number;
+    price_per_unit: number;
+    date: string;
+    /** Bank account the money went into; omit if it went elsewhere. */
+    account_id?: number;
+}
+
 export const investmentAPI = {
     getAll: () => api.get('/api/investments'),
     getSummary: () => api.get('/api/investments/summary'),
     create: (data: CreateInvestmentPayload) => api.post('/api/investments', data),
     update: (id: string, data: Partial<CreateInvestmentPayload>) => api.patch(`/api/investments/${id}`, data),
     delete: (id: string) => api.delete(`/api/investments/${id}`),
+    sell: (id: string, data: SellInvestmentPayload) => api.post(`/api/investments/${id}/sell`, data),
 };
 
 export const marketDataAPI = {

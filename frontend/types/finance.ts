@@ -39,6 +39,8 @@ export interface Transaction {
     goal_id?: string | null;
     personal_loan_id?: string | null;
     recurring_id?: string | null;
+    /** Set when the row paid for (or received) a holding's buy or sale. */
+    investment_transaction_id?: string | null;
     /** Pairs the two legs of a card bill payment / transfer. */
     transfer_group_id?: string | null;
     source?: string;

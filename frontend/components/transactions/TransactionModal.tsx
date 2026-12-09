@@ -23,6 +23,7 @@ import { INVESTMENT_TYPES, GROUP_LABELS, MfSearchResult } from '@/types/investme
 import { randomCategoryColor } from '@/lib/categoryColors';
 import { usesBankAccount, suggestAccount, rememberAccount } from '@/lib/accountMemory';
 import { haptics } from '@/lib/haptics';
+import { chipStyle as chipS, chipRow } from '@/lib/chipStyle';
 import { formatCurrency } from '@/lib/utils';
 import { ctaLabel as buildCtaLabel, canSubmit as canSubmitTx, topChoices, dateChoice, yesterdayOf, trimAmount } from '@/lib/addTx';
 import type { Transaction } from '@/types/finance';
@@ -101,6 +102,9 @@ interface Props {
 
 export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, transaction, prefill, defaultDate, scrim = true, holdUntilReady = false }: Props) {
     const isEditing = !!transaction;
+    // The row paid for (or received) a holding's units: the server refuses a
+    // new type or category for it.
+    const isLinked = !!transaction?.investment_transaction_id;
     const { user } = useAuthStore();
     const [form, setForm] = useState({
         type: 'expense' as 'income' | 'expense' | 'transfer',
@@ -648,17 +652,6 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
         background: active ? 'var(--glass-fill-3)' : 'transparent', color: 'var(--text-primary)',
     });
     const emiLabel: React.CSSProperties = { ...type.body, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' };
-    // A choice chip (same chosen treatment as the filter chips): 32 high, the
-    // chosen one gets a 2px primary ring over a transparent border.
-    const chipS = (active: boolean): React.CSSProperties => ({
-        ...(active ? type.bodyStrong : type.meta),
-        display: 'inline-flex', alignItems: 'center', height: 32, padding: '0 14px', maxWidth: '100%',
-        borderRadius: 'var(--radius-full)', cursor: 'pointer', background: 'transparent', whiteSpace: 'nowrap',
-        border: active ? '1px solid transparent' : '1px solid var(--glass-border)',
-        boxShadow: active ? 'inset 0 0 0 2px var(--text-primary)' : 'none',
-        color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-    });
-    const chipRow: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
     const hiddenLabel: React.CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
 
     // Rendered alongside the main sheet rather than inside the form, so it
@@ -846,6 +839,8 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
         4,
         form.category_id,
     );
+    // A linked row shows only the category it has.
+    const shownCategoryChoices = isLinked ? categoryChoices.filter(c => c.key === form.category_id) : categoryChoices;
     const shownCategoryIds = new Set(categoryChoices.map(c => c.key));
     const extraSuggestedCats = suggestedCats.filter((c: any) => !shownCategoryIds.has(String(c.id)));
     const paymentChoices = topChoices(sortedPaymentMethods.map(m => ({ key: m })), paymentUsage, 3, form.payment_method);
@@ -941,13 +936,17 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                     {([['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']] as const).map(([t, text]) => {
                         const active = form.type === t;
                         return (
-                            <button key={t} type="button" aria-pressed={active} onClick={() => setForm({ ...form, type: t })}
-                                style={{ height: 32, border: 'none', borderRadius: 'var(--radius-sm)', cursor: 'pointer', ...type.label, background: active ? 'var(--glass-fill-3)' : 'transparent', color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                            <button key={t} type="button" aria-pressed={active} disabled={isLinked} onClick={() => setForm({ ...form, type: t })}
+                                style={{ height: 32, border: 'none', borderRadius: 'var(--radius-sm)', cursor: isLinked ? 'default' : 'pointer', opacity: isLinked && !active ? 0.5 : 1, ...type.label, background: active ? 'var(--glass-fill-3)' : 'transparent', color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
                                 {text}
                             </button>
                         );
                     })}
                 </div>
+
+                {isLinked && (
+                    <p style={{ ...type.meta, margin: 0 }}>Linked to a holding. To change this, delete it and add it again.</p>
+                )}
 
                 {/* ── Amount: the hero figure, with the cursor in it ── */}
                 <div style={{ display: 'flex', justifyContent: 'center', padding: 'var(--space-2) 0' }}>
@@ -1038,16 +1037,16 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                     <div>
                         <span id="tx-category-label" style={labelStyle}>Category</span>
                         <div role="group" aria-labelledby="tx-category-label" style={chipRow}>
-                            {categoryChoices.map(({ key, cat }) => (
-                                <button key={key} type="button" aria-pressed={form.category_id === key}
+                            {shownCategoryChoices.map(({ key, cat }) => (
+                                <button key={key} type="button" aria-pressed={form.category_id === key} disabled={isLinked}
                                     onClick={() => setForm(prev => ({ ...prev, category_id: key }))}
-                                    style={chipS(form.category_id === key)}>
+                                    style={isLinked ? { ...chipS(true), cursor: 'default' } : chipS(form.category_id === key)}>
                                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{cat.name}</span>
                                 </button>
                             ))}
-                            <TextAction onClick={() => setCatPickerOpen(true)} aria-label="More categories">More</TextAction>
+                            {!isLinked && <TextAction onClick={() => setCatPickerOpen(true)} aria-label="More categories">More</TextAction>}
                         </div>
-                        {extraSuggestedCats.length > 0 && (
+                        {!isLinked && extraSuggestedCats.length > 0 && (
                             <div style={{ ...chipRow, marginTop: 8 }}>
                                 <span style={type.meta}>Suggested:</span>
                                 {extraSuggestedCats.map((c: any) => (

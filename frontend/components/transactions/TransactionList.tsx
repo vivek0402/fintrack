@@ -14,6 +14,7 @@ import { SwipeableRow } from '@/components/ui/SwipeableRow';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useIsMobile } from '@/hooks/useWindowSize';
 import { haptics } from '@/lib/haptics';
+import { deleteRefusal, REFUSAL_TOAST_MS } from '@/lib/deleteRefusal';
 import { toAmount, type Transaction } from '@/types/finance';
 
 const fmt = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
@@ -100,9 +101,12 @@ export function TransactionList({ transactions, currency = 'INR', onEdit, onRefr
                     }
                 }
                 refresh();
-            } catch {
+            } catch (err) {
                 latest.current.onPendingDeleteChange(prev => { const s = new Set(prev); s.delete(id); return s; });
-                toast.error('Failed to delete — transaction restored');
+                // A refusal (units sold since) says why; leave it up long enough to read.
+                const refusal = deleteRefusal(err);
+                if (refusal) toast.error(refusal, REFUSAL_TOAST_MS);
+                else toast.error('Failed to delete — transaction restored');
             } finally {
                 setDeletingId(null);
             }
