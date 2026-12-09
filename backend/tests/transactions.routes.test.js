@@ -716,6 +716,34 @@ describe('classifier learning hooks', () => {
     });
 });
 
+// The bulk "Tag" action sends only { tags }.
+describe('PUT /api/transactions/:id and an omitted category_id', () => {
+    const before = { id: 't1', type: 'expense', amount: '50.00', goal_id: null, category_id: 'cat-food' };
+    afterEach(() => { pool.query.mockReset(); pool.connect.mockReset(); });
+
+    // The category_id the UPDATE writes ($7).
+    const written = async body => {
+        pool.query.mockImplementation(async sql => ({ rows: /FROM categories/.test(sql) ? [{ id: 'cat-new' }] : [before] }));
+        const client = { query: jest.fn(async () => ({ rows: [before] })), release: jest.fn() };
+        pool.connect.mockResolvedValue(client);
+        const res = await request(buildApp()).put('/api/transactions/t1').send(body);
+        expect(res.status).toBe(200);
+        return client.query.mock.calls.find(([sql]) => sql.startsWith('UPDATE transactions'))[1][6];
+    };
+
+    test('keeps the current category', async () => {
+        expect(await written({ tags: ['trip'] })).toBe('cat-food');
+    });
+
+    test('an explicit null still clears it', async () => {
+        expect(await written({ category_id: null })).toBeNull();
+    });
+
+    test('a new category is written', async () => {
+        expect(await written({ category_id: 'cat-new' })).toBe('cat-new');
+    });
+});
+
 describe('GET /api/transactions/context', () => {
     afterEach(() => { entrySignals.collectEntrySignals.mockReset(); });
 

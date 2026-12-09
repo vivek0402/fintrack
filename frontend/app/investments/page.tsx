@@ -357,7 +357,7 @@ export default function InvestmentsPage() {
     const renderHolding = (inv: Investment) => {
         const open = () => openInvestment(inv);
         const gainColor = inv.unrealized_gain >= 0 ? 'var(--color-inc-text)' : 'var(--color-exp-text)';
-        const meta1 = [inv.ticker_or_folio, `${inv.units} units`, `bought at ${fmt(inv.purchase_price_per_unit)}`].filter(Boolean).join(' · ');
+        const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} units`, `bought at ${fmt(inv.purchase_price_per_unit)}`].filter(Boolean).join(' · ');
         const updated = inv.price_source === 'mfapi' ? updatedLabel(inv.last_price_updated_at, now) : null;
         return (
             <div key={inv.id} role="button" tabIndex={0} className="pressable" onClick={open} onKeyDown={onKeyActivate(open)} style={rowSt}>

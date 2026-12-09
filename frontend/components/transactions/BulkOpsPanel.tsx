@@ -92,19 +92,21 @@ export function BulkOpsPanel({
         // Continue through the full selection even if individual updates fail --
         // a single failure used to abort the loop, silently leaving the rest of
         // the batch untouched with no indication of what actually succeeded.
-        let failCount = 0;
+        const failures: unknown[] = [];
         for (let i = 0; i < ids.length; i++) {
             try {
                 await transactionsAPI.update(ids[i], { category_id: catId });
-            } catch {
-                failCount++;
+            } catch (err) {
+                failures.push(err);
             }
             setProgress({ done: i + 1, total: ids.length });
         }
         setProgress(null);
-        const okCount = ids.length - failCount;
-        if (failCount === 0) toast.success(`Categorized ${okCount} transaction${okCount !== 1 ? 's' : ''}`);
-        else toast.error(`Updated ${okCount} of ${ids.length}. ${failCount} failed.`);
+        const okCount = ids.length - failures.length;
+        const refusals = [...new Set(failures.map(deleteRefusal).filter(Boolean))];
+        if (failures.length === 0) toast.success(`Categorized ${okCount} transaction${okCount !== 1 ? 's' : ''}`);
+        else if (refusals.length) toast.error(`${failures.length} of ${ids.length} not updated. ${refusals.join(' ')}`, REFUSAL_TOAST_MS);
+        else toast.error(`Updated ${okCount} of ${ids.length}. ${failures.length} failed.`);
         onRefresh();
     });
 

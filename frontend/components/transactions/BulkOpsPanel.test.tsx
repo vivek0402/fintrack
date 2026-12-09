@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { BulkOpsPanel } from './BulkOpsPanel';
 import { transactionsAPI } from '@/lib/api';
 import { toast } from '@/store/toastStore';
 
 vi.mock('@/lib/api', () => ({
-    transactionsAPI: { delete: vi.fn().mockResolvedValue({}) },
-    categoriesAPI: { getAll: vi.fn().mockResolvedValue({ data: { categories: [] } }) },
+    transactionsAPI: { delete: vi.fn().mockResolvedValue({}), update: vi.fn() },
+    categoriesAPI: { getAll: vi.fn().mockResolvedValue({ data: { categories: [{ id: 'c1', name: 'Food', color: '#f00', icon: '🍔' }] } }) },
 }));
 
 vi.mock('@/store/toastStore', () => ({
@@ -157,5 +157,33 @@ describe('BulkOpsPanel and transactions linked to a holding', () => {
 
         expect(order).toEqual(['tx-2', 'tx-1']);
         expect(toast.error).not.toHaveBeenCalled();
+    });
+});
+
+describe('BulkOpsPanel bulk categorize', () => {
+    const update = () => transactionsAPI.update as ReturnType<typeof vi.fn>;
+    const LINKED = "This is linked to an investment, so its type and category can't change. Delete it and add it again.";
+
+    beforeEach(() => vi.clearAllMocks());
+
+    async function categorize() {
+        const props = renderPanel();
+        fireEvent.click(screen.getByRole('button', { name: 'Categorize' }));
+        fireEvent.click(await screen.findByText('Food'));
+        await waitFor(() => expect(props.onRefresh).toHaveBeenCalled());
+    }
+
+    it("shows the server's reason for a row it refused to change", async () => {
+        update().mockImplementation((id: string) => id === 'tx-1'
+            ? Promise.reject({ response: { status: 409, data: { error: LINKED, code: 'LINKED_INVESTMENT' } } })
+            : Promise.resolve({}));
+        await categorize();
+        expect(toast.error).toHaveBeenCalledWith(`1 of 2 not updated. ${LINKED}`, expect.any(Number));
+    });
+
+    it('keeps the plain count for other failures', async () => {
+        update().mockRejectedValue(new Error('network'));
+        await categorize();
+        expect(toast.error).toHaveBeenCalledWith('Updated 0 of 2. 2 failed.');
     });
 });

@@ -679,7 +679,6 @@ router.put('/:id', async (req, res) => {
         try {
             await client.query('BEGIN');
 
-            let categoryToWrite = category_id;
             if (before.investment_transaction_id) {
                 // Re-read under a lock so two edits can't both reprice the buy.
                 const { rows: locked } = await client.query(
@@ -693,10 +692,10 @@ router.put('/:id', async (req, res) => {
                 before = locked[0];
                 if (!goalIdProvided) newGoalId = before.goal_id;
             }
+            // An omitted category_id keeps the current one (bulk tagging sends
+            // only tags); an explicit null clears it.
+            const categoryToWrite = 'category_id' in req.body ? (category_id || null) : before.category_id;
             if (before.investment_transaction_id) {
-                // The UPDATE below writes category_id as given, so an omitted one
-                // would drop the category.
-                categoryToWrite = 'category_id' in req.body ? (category_id || null) : before.category_id;
                 let leavesInvestments = false;
                 if (before.category_id && categoryToWrite !== before.category_id) {
                     const { rows: cats } = await client.query(

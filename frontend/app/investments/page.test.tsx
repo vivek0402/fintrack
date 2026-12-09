@@ -61,6 +61,19 @@ function fillAdd() {
 }
 const submitAdd = () => fireEvent.submit(byId('add-investment-form'));
 
+describe('units', () => {
+    it.each([
+        ['10.000000', '10 units'],
+        ['2.500000', '2.5 units'],
+        ['0.000001', '0.000001 units'],
+    ])('shows %s without trailing zeros', async (units, text) => {
+        mocked(investmentAPI.getAll).mockResolvedValue({ data: { investments: [{ ...holding, units }] } });
+        render();
+        await screen.findByText('Reliance');
+        expect(screen.getByText(`${text} · bought at ₹100`)).toBeTruthy();
+    });
+});
+
 describe('page actions', () => {
     it('offers adding a holding, and no CAMS statement import', async () => {
         render();
