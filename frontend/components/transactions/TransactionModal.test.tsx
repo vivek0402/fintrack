@@ -702,6 +702,13 @@ describe('investment entries', () => {
         expect(screen.queryByText(/units × price\. We'll record/)).toBeNull();
     });
 
+    it('does not print a stray 0 when the amount matches', async () => {
+        await openBuy();
+        fill('1000');
+        unitsPrice('4', '250');
+        expect(screen.queryByText('0')).toBeNull();
+    });
+
     it("shows the server's plain refusal", async () => {
         await openBuy();
         fill('1000');

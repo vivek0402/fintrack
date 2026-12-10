@@ -261,7 +261,7 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
     const halfFilled = filledHolding > 0 && filledHolding < 3;
     const holdingTotal = Number(form.investment.units) * Number(form.investment.price_per_unit);
     const amountNum = Number(form.amount);
-    const holdingGap = holdingTotal > 0 && amountNum > 0 && Math.abs(amountNum - holdingTotal) >= 0.5 ? amountNum - holdingTotal : 0;
+    const holdingGap = holdingTotal > 0 && amountNum > 0 && Math.round(Math.abs(amountNum - holdingTotal) * 100) / 100 >= 0.5 ? amountNum - holdingTotal : 0;
     // EMI conversion only makes sense for a new expense charged to a specific
     // card -- if any of those conditions stop holding (payment method changed,
     // card cleared, switched to editing), drop a stale "enabled" flag so a
@@ -1151,7 +1151,7 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                         {holdingError && halfFilled && <p role="alert" style={{ ...type.meta, margin: 0, color: 'var(--color-exp-text)' }}>{holdingError}</p>}
                         {holdingTotal > 0 && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                                {holdingGap && (
+                                {holdingGap !== 0 && (
                                     <p style={{ ...type.meta, margin: 0 }}>
                                         Your amount is {fmtUnit(Math.abs(holdingGap))} {holdingGap > 0 ? 'more' : 'less'} than units × price. We&apos;ll record the cost as {fmtUnit(Number(form.amount) / Number(form.investment.units))} a unit, fees included.
                                     </p>

@@ -76,12 +76,13 @@ function replayLedger(currentUnits, currentAvg, entries, { remove = false, price
 async function buyIntoHolding(client, { userId, type, name, ticker, units, costPrice, currentPrice, date, accountLabel, notes }) {
     name = name.trim();
     ticker = typeof ticker === 'string' && ticker.trim() ? ticker.trim() : null;
+    // A mutual-fund folio holds several schemes, so only stocks etc. may merge on ticker.
     // Always name first, then ticker: one fixed order cannot deadlock.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${userId}:${type}:name:${name.toLowerCase()}`]);
     if (ticker) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${userId}:${type}:ticker:${ticker.toLowerCase()}`]);
 
     const { rows: [row] } = await client.query(
-        `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND (LOWER(TRIM(name)) = LOWER($3) OR ($4::text IS NOT NULL AND LOWER(TRIM(ticker_or_folio)) = LOWER($4))) ORDER BY units DESC, created_at LIMIT 1 FOR UPDATE`,
+        `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND (LOWER(TRIM(name)) = LOWER($3) OR ($4::text IS NOT NULL AND $2 <> 'mutual_fund' AND LOWER(TRIM(ticker_or_folio)) = LOWER($4))) ORDER BY units DESC, created_at LIMIT 1 FOR UPDATE`,
         [userId, type, name, ticker]
     );
     const boughtUnits = roundUnits(units);

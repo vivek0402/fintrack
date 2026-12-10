@@ -313,7 +313,7 @@ router.post('/', async (req, res) => {
 
                     if (invType === 'mutual_fund' && scheme_code) {
                         // Race-free path: a unique index on (user_id, scheme_code) lets Postgres
-                        // resolve concurrent/double-submitted buys of the same fund atomically —
+                        // resolve concurrent/double-submitted buys of the same fund atomically -
                         // no separate SELECT-then-branch window for two requests to both "see" no
                         // existing holding and both INSERT a duplicate.
                         // The lock and read are only for avgBefore.

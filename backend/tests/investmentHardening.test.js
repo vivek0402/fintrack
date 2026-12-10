@@ -166,6 +166,13 @@ describe('POST /api/investments adds to an existing holding', () => {
         expect(ran(client, /pg_advisory_xact_lock/)).toHaveLength(2); // name and ticker
     });
 
+    test('a mutual fund never merges on ticker: one folio holds several schemes', async () => {
+        const client = fakeClient(handlers(null));
+        await request(buildApp()).post('/api/investments').send({ ...body, type: 'mutual_fund', ticker_or_folio: '123456' });
+        const [sql] = ran(client, /FROM investments WHERE user_id/)[0];
+        expect(sql).toMatch(/\$2 <> 'mutual_fund'/);
+    });
+
     test('with a bank account the linked expense goes on the existing holding', async () => {
         pool.query.mockResolvedValueOnce({ rows: [{ id: 7 }] });
         const client = fakeClient(handlers(existing, [
