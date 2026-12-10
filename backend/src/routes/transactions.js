@@ -3,8 +3,7 @@ const pool = require('../db/pool');
 const auth = require('../middleware/auth');
 const { notifyOnce } = require('../utils/fcm');
 const { isPositiveNumber, isNonNegativeNumber, isValidDateString, isValidTransactionType, isValidInvestmentType } = require('../utils/validation');
-const { weightedAverageBuy } = require('../utils/investmentMath');
-const { roundUnits, insertLedgerEntry, reverseLedgerEntry, updateLedgerEntry } = require('../utils/investmentLedger');
+const { roundUnits, insertLedgerEntry, reverseLedgerEntry, updateLedgerEntry, buyIntoHolding, costPriceOf, holdingTooLarge, amountTooLarge, TOO_LARGE } = require('../utils/investmentLedger');
 const { applyGoalContribution, fireGoalMilestoneChecks } = require('../utils/goals');
 const { nonSpendingExclusionSQL } = require('../utils/savingsRate');
 const { suggest, learnInBackground, unlearnInBackground, relearnInBackground } = require('../utils/txClassifierStore');
@@ -171,6 +170,8 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ error: "Type must be 'income' or 'expense'." });
         if (!isPositiveNumber(amount))
             return res.status(400).json({ error: 'Amount must be a positive number.' });
+        if (amountTooLarge(amount))
+            return res.status(400).json({ error: TOO_LARGE });
         if (!isValidDateString(date))
             return res.status(400).json({ error: 'Date must be a valid date (YYYY-MM-DD).' });
         let isInvestmentCategory = false; // set by the category check below; feeds the large-charge skip rules
@@ -263,7 +264,7 @@ router.post('/', async (req, res) => {
             // Investments category with fund/asset details, and/or a linked savings
             // goal — create the transaction and apply whichever of those atomically
             // alongside it.
-            let invType, name, ticker_or_folio, units, price_per_unit, scheme_code, account_label, invNotes;
+            let invType, name, ticker_or_folio, units, price_per_unit, scheme_code, account_label, invNotes, costPrice;
             if (investment_details) {
                 ({ type: invType, name, ticker_or_folio, units, price_per_unit, scheme_code, account_label, notes: invNotes } = investment_details);
 
@@ -273,8 +274,12 @@ router.post('/', async (req, res) => {
                     return res.status(400).json({ error: 'Investment units must be greater than 0.' });
                 if (!isNonNegativeNumber(price_per_unit))
                     return res.status(400).json({ error: 'Investment price_per_unit must be 0 or greater.' });
-                if (!name || !name.trim())
+                if (typeof name !== 'string' || !name.trim())
                     return res.status(400).json({ error: 'Investment name is required.' });
+                // What was paid, not the typed price, is the cost basis.
+                costPrice = costPriceOf(amount, units, price_per_unit);
+                if (holdingTooLarge(units, price_per_unit, costPrice))
+                    return res.status(400).json({ error: TOO_LARGE });
             }
 
             const client = await pool.connect();
@@ -303,14 +308,11 @@ router.post('/', async (req, res) => {
                 }
 
                 if (investment_details) {
-                    let investment, isNewHolding;
-                    // The holding's average before this buy, kept on the ledger
-                    // row so the buy can be taken out again.
-                    let avgBefore = price_per_unit;
+                    let investment, isNewHolding, ledgerId;
 
                     if (invType === 'mutual_fund' && scheme_code) {
                         // Race-free path: a unique index on (user_id, scheme_code) lets Postgres
-                        // resolve concurrent/double-submitted buys of the same fund atomically —
+                        // resolve concurrent/double-submitted buys of the same fund atomically �
                         // no separate SELECT-then-branch window for two requests to both "see" no
                         // existing holding and both INSERT a duplicate.
                         // The lock and read are only for avgBefore.
@@ -319,12 +321,14 @@ router.post('/', async (req, res) => {
                             `SELECT * FROM investments WHERE user_id = $1 AND scheme_code = $2 FOR UPDATE`,
                             [req.user.id, scheme_code]
                         );
-                        if (held.length) avgBefore = held[0].purchase_price_per_unit;
+                        // The holding's average before this buy, kept on the ledger
+                        // row so the buy can be taken out again.
+                        const avgBefore = held.length ? held[0].purchase_price_per_unit : costPrice;
                         const upsertResult = await client.query(
                             `INSERT INTO investments
                                 (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price,
                                  purchase_date, account_label, notes, scheme_code, last_price_updated_at, price_source)
-                             VALUES ($1,'mutual_fund',$2,$3,$4,$5,$5,$6,$7,$8,$9,NOW(),'mfapi')
+                             VALUES ($1,'mutual_fund',$2,$3,$4,$5,$10,$6,$7,$8,$9,NOW(),'mfapi')
                              ON CONFLICT (user_id, scheme_code) WHERE scheme_code IS NOT NULL
                              DO UPDATE SET
                                 units = investments.units + EXCLUDED.units,
@@ -335,69 +339,28 @@ router.post('/', async (req, res) => {
                                 price_source = 'mfapi',
                                 updated_at = NOW()
                              RETURNING *, (created_at = updated_at) AS is_new_holding`,
-                            [req.user.id, name.trim(), ticker_or_folio || null, units, price_per_unit,
-                             date, account_label || null, invNotes || null, scheme_code]
+                            [req.user.id, name.trim(), ticker_or_folio || null, roundUnits(units), costPrice,
+                             date, account_label || null, invNotes || null, scheme_code, price_per_unit]
                         );
                         investment = upsertResult.rows[0];
                         isNewHolding = investment.is_new_holding;
+                        // Every buy made via this flow gets a ledger entry, linked
+                        // to the transaction that paid for it.
+                        ledgerId = await insertLedgerEntry(client, {
+                            investmentId: investment.id, userId: req.user.id, type: 'buy', units: roundUnits(units),
+                            price: costPrice, date, notes: invNotes, avgBefore,
+                        });
                     } else {
                         // No scheme_code (non-MF types, or MF entered without autocomplete): no unique
                         // constraint backs the match (free-text ticker/name could legitimately collide
-                        // with pre-existing rows from manual entry or CAMS import), so serialize
-                        // concurrent buys of the same identifier with a transaction-scoped advisory
-                        // lock instead of a schema constraint.
-                        const lockKey = `${req.user.id}:${invType}:${(ticker_or_folio || name.trim()).toLowerCase()}`;
-                        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [lockKey]);
-
-                        let existing;
-                        if (ticker_or_folio) {
-                            existing = await client.query(
-                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND ticker_or_folio = $3 ORDER BY units DESC FOR UPDATE`,
-                                [req.user.id, invType, ticker_or_folio]
-                            );
-                        } else {
-                            existing = await client.query(
-                                `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND LOWER(name) = LOWER($3) ORDER BY units DESC FOR UPDATE`,
-                                [req.user.id, invType, name.trim()]
-                            );
-                        }
-
-                        if (existing.rows.length > 0) {
-                            const row = existing.rows[0]; // may hold 0 units (sold out)
-                            avgBefore = row.purchase_price_per_unit;
-                            const { newUnits, newPrice } = weightedAverageBuy(
-                                parseFloat(row.units), parseFloat(row.purchase_price_per_unit),
-                                parseFloat(units), parseFloat(price_per_unit)
-                            );
-                            const updateResult = await client.query(
-                                `UPDATE investments SET
-                                    units = $1, purchase_price_per_unit = $2, current_nav_or_price = $3,
-                                    updated_at = NOW()
-                                 WHERE id = $4 RETURNING *`,
-                                [newUnits, newPrice, price_per_unit, row.id]
-                            );
-                            investment = updateResult.rows[0];
-                            isNewHolding = false;
-                        } else {
-                            const insertResult = await client.query(
-                                `INSERT INTO investments
-                                    (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price,
-                                     purchase_date, account_label, notes, price_source)
-                                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual') RETURNING *`,
-                                [req.user.id, invType, name.trim(), ticker_or_folio || null, units, price_per_unit, price_per_unit,
-                                 date, account_label || null, invNotes || null]
-                            );
-                            investment = insertResult.rows[0];
-                            isNewHolding = true;
-                        }
+                        // with pre-existing rows from manual entry or CAMS import), so the helper
+                        // serialises concurrent buys of the same holding with advisory locks.
+                        ({ investment, isNewHolding, ledgerId } = await buyIntoHolding(client, {
+                            userId: req.user.id, type: invType, name, ticker: ticker_or_folio, units,
+                            costPrice, currentPrice: price_per_unit, date, accountLabel: account_label, notes: invNotes,
+                        }));
                     }
 
-                    // Every buy made via this flow gets a ledger entry, linked to
-                    // the transaction that paid for it.
-                    const ledgerId = await insertLedgerEntry(client, {
-                        investmentId: investment.id, userId: req.user.id, type: 'buy', units: roundUnits(units),
-                        price: price_per_unit, date, notes: invNotes, avgBefore,
-                    });
                     await client.query('UPDATE transactions SET investment_transaction_id = $1 WHERE id = $2', [ledgerId, tx.id]);
                     tx.investment_transaction_id = ledgerId;
 

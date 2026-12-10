@@ -10,6 +10,26 @@ const round4 = n => Math.round(n * 10000 * (1 + Number.EPSILON)) / 10000;
 // the money all agree (and 0.0000001 units is rejected as zero).
 const roundUnits = n => Math.round(parseFloat(n) * 1e6) / 1e6;
 
+// Limits of the columns these values land in: transactions.amount is
+// NUMERIC(12,2), units NUMERIC(20,6), unit prices NUMERIC(15,4).
+const TOO_LARGE = 'That amount is too large.';
+const MAX_AMOUNT = 9999999999.99;
+const amountTooLarge = n => !(Number(n) <= MAX_AMOUNT);
+// True when units, a unit price, or units x price would not fit.
+const holdingTooLarge = (units, ...prices) => {
+    const u = roundUnits(units);
+    return !(u < 1e14) || prices.some(p => !(Number(p) < 1e11) || amountTooLarge(u * Number(p)));
+};
+
+// The price that goes into the cost basis. A buy's bank amount can differ from
+// units x typed price (fees, rounding): from 0.50 up, what was paid wins.
+function costPriceOf(amount, units, typedPrice) {
+    const u = roundUnits(units);
+    const typed = parseFloat(typedPrice);
+    if (Math.abs(round2(parseFloat(amount) - u * typed)) < 0.5) return typed;
+    return round4(parseFloat(amount) / u);
+}
+
 // What the holding looks like if the first of `entries` is removed or repriced.
 // `entries` are that ledger row and every later one on the holding, oldest
 // first. We start from the average recorded before it and apply the later ones
@@ -46,6 +66,45 @@ function replayLedger(currentUnits, currentAvg, entries, { remove = false, price
     const finalUnits = remove ? roundUnits(currentUnits - signed(target)) : roundUnits(currentUnits);
     if (removingBuy && (short || finalUnits < 0)) return { ok: false };
     return { ok: true, units: Math.max(finalUnits, 0), avg, updates };
+}
+
+// Records a buy on the user's holding of this type with this name (or ticker/
+// folio), in any case, even one sold down to 0 units; creates it when there is
+// none. Weighted average, a 'buy' ledger row with its avg_price_before, and
+// serialised per holding so two requests cannot both create one. `costPrice`
+// goes into the average, `currentPrice` becomes the holding's current price.
+async function buyIntoHolding(client, { userId, type, name, ticker, units, costPrice, currentPrice, date, accountLabel, notes }) {
+    name = name.trim();
+    ticker = typeof ticker === 'string' && ticker.trim() ? ticker.trim() : null;
+    // Always name first, then ticker: one fixed order cannot deadlock.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${userId}:${type}:name:${name.toLowerCase()}`]);
+    if (ticker) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${userId}:${type}:ticker:${ticker.toLowerCase()}`]);
+
+    const { rows: [row] } = await client.query(
+        `SELECT * FROM investments WHERE user_id = $1 AND type = $2 AND (LOWER(TRIM(name)) = LOWER($3) OR ($4::text IS NOT NULL AND LOWER(TRIM(ticker_or_folio)) = LOWER($4))) ORDER BY units DESC, created_at LIMIT 1 FOR UPDATE`,
+        [userId, type, name, ticker]
+    );
+    const boughtUnits = roundUnits(units);
+    let investment, avgBefore = costPrice, isNewHolding = !row;
+    if (row) {
+        avgBefore = row.purchase_price_per_unit; // may hold 0 units (sold out)
+        const { newUnits, newPrice } = weightedAverageBuy(roundUnits(row.units), Number(row.purchase_price_per_unit), boughtUnits, Number(costPrice));
+        investment = (await client.query(
+            `UPDATE investments SET units = $1, purchase_price_per_unit = $2, current_nav_or_price = $3,
+                purchase_date = LEAST(purchase_date, $4::date), updated_at = NOW() WHERE id = $5 RETURNING *`,
+            [roundUnits(newUnits), round4(newPrice), currentPrice, date, row.id]
+        )).rows[0];
+    } else {
+        investment = (await client.query(
+            `INSERT INTO investments (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes, price_source)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual') RETURNING *`,
+            [userId, type, name, ticker, boughtUnits, costPrice, currentPrice, date, accountLabel || null, notes || null]
+        )).rows[0];
+    }
+    const ledgerId = await insertLedgerEntry(client, {
+        investmentId: investment.id, userId, type: 'buy', units: boughtUnits, price: costPrice, date, notes, avgBefore,
+    });
+    return { investment, isNewHolding, ledgerId };
 }
 
 async function insertLedgerEntry(client, { investmentId, userId, type, units, price, date, notes, avgBefore }) {
@@ -184,6 +243,6 @@ async function updateLedgerEntry(client, userId, ledgerId, { amount, date }) {
 }
 
 module.exports = {
-    round2, round4, roundUnits, replayLedger, insertLedgerEntry, ensureInvestmentCategory,
+    round2, round4, roundUnits, replayLedger, buyIntoHolding, costPriceOf, holdingTooLarge, amountTooLarge, TOO_LARGE, insertLedgerEntry, ensureInvestmentCategory,
     insertLinkedTransaction, reverseLedgerEntry, updateLedgerEntry,
 };

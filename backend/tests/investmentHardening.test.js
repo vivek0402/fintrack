@@ -55,3 +55,69 @@ describe('unit prices keep 4 decimals', () => {
         expect(out.avg).toBe(11.2345);
     });
 });
+
+describe('cost basis follows what was paid (POST /api/transactions)', () => {
+    const post = (amount, details) => request(buildApp()).post('/api/transactions').send({
+        type: 'expense', amount, description: 'Buy', date: '2026-01-05', payment_method: 'UPI', account_id: 7,
+        investment_details: { type: 'stock', name: 'Infy', units: 10, price_per_unit: 480, ...details },
+    });
+    const handlers = (extra = []) => [
+        [/SELECT id FROM bank_accounts/, [{ id: 7 }]],
+        [/INSERT INTO transactions/, [{ id: 'tx-1', date: '2026-01-05', type: 'expense' }]],
+        ...extra,
+        [/INSERT INTO investments/, [{ id: 'inv-1', units: '10', purchase_price_per_unit: '500', current_nav_or_price: '480' }]],
+        [/INSERT INTO investment_transactions/, [{ id: 'led-1' }]],
+    ];
+
+    test('amount 5000 for 10 units at 480: cost 500, current price 480', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        const client = fakeClient(handlers());
+        const res = await post(5000);
+        expect(res.status).toBe(201);
+        const [, ins] = ran(client, /INSERT INTO investments/)[0];
+        expect(ins.slice(4, 7)).toEqual([10, 500, 480]); // units, purchase price, current price
+        const [, led] = ran(client, /INSERT INTO investment_transactions/)[0];
+        expect(led.slice(2, 5)).toEqual(['buy', 10, 500]);
+        expect(led[7]).toBe(500); // avg_price_before of a new holding
+    });
+
+    test('within 0.50 of units x price the typed price is kept exactly', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        const client = fakeClient(handlers());
+        await post(4800.4);
+        const [, ins] = ran(client, /INSERT INTO investments/)[0];
+        expect(ins.slice(4, 7)).toEqual([10, 480, 480]);
+        await post(4799.5); // exactly 0.50 away: counts as a mismatch
+        const [, ins2] = ran(client, /INSERT INTO investments/)[1];
+        expect(ins2[5]).toBe(479.95);
+    });
+
+    test('cost is rounded to 4 decimals', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        const client = fakeClient(handlers());
+        await post(1000, { units: 3, price_per_unit: 100 });
+        expect(ran(client, /INSERT INTO investments/)[0][1][5]).toBe(333.3333);
+    });
+
+    test('an existing holding is averaged at the cost paid, current price is the typed one', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        const client = fakeClient(handlers([
+            [/SELECT \* FROM investments .*FOR UPDATE/, [{ id: 'inv-1', units: '10', purchase_price_per_unit: '300', current_nav_or_price: '320' }]],
+            [/UPDATE investments SET/, [{ id: 'inv-1', units: '20', purchase_price_per_unit: '400', current_nav_or_price: '480' }]],
+        ]));
+        await post(5000);
+        const [, upd] = ran(client, /UPDATE investments SET/)[0];
+        expect(upd.slice(0, 3)).toEqual([20, 400, 480]);
+        const [, led] = ran(client, /INSERT INTO investment_transactions/)[0];
+        expect(led[4]).toBe(500);
+        expect(Number(led[7])).toBe(300);
+    });
+
+    test('a cost price too big for the column is a plain 400', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        fakeClient(handlers());
+        const res = await post(9000000000, { units: 0.00001, price_per_unit: 1 });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe('That amount is too large.');
+    });
+});
