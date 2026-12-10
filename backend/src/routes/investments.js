@@ -2,7 +2,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const auth = require('../middleware/auth');
 const { isPositiveNumber, isNonNegativeNumber, isValidDateString, isValidInvestmentType } = require('../utils/validation');
-const { round2, roundUnits, insertLedgerEntry, insertLinkedTransaction } = require('../utils/investmentLedger');
+const { round2, roundUnits, insertLedgerEntry, insertLinkedTransaction, buyIntoHolding } = require('../utils/investmentLedger');
 const { istDateStr } = require('../utils/istDate');
 const { learnInBackground } = require('../utils/txClassifierStore');
 const router = express.Router();
@@ -112,12 +112,17 @@ router.get('/summary', async (req, res) => {
     }
 });
 
+// Adding a holding is a buy: one already held under this name or ticker (even
+// sold down to 0 units) takes the units at a weighted average instead of a
+// second row appearing. With a bank account the payment is recorded too.
 router.post('/', async (req, res) => {
     try {
         const { type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes, paid_from_account_id } = req.body;
 
         if (!type || !name || units === undefined || purchase_price_per_unit === undefined || current_nav_or_price === undefined || !purchase_date)
             return res.status(400).json({ error: 'type, name, units, purchase_price_per_unit, current_nav_or_price and purchase_date are required.' });
+        if (typeof name !== 'string' || !name.trim())
+            return res.status(400).json({ error: 'name is required.' });
         if (!isValidInvestmentType(type))
             return res.status(400).json({ error: 'Invalid investment type.' });
         if (!isPositiveNumber(units) || !(roundUnits(units) > 0))
@@ -131,37 +136,31 @@ router.post('/', async (req, res) => {
         if (purchase_date.slice(0, 10) > istDateStr())
             return res.status(400).json({ error: 'purchase_date cannot be in the future.' });
 
-        const insertHolding = (db) => db.query(
-            `INSERT INTO investments (user_id, type, name, ticker_or_folio, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label, notes)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-            [req.user.id, type, name, ticker_or_folio || null, units, purchase_price_per_unit, current_nav_or_price, purchase_date, account_label || null, notes || null]
-        );
-
-        // No bank account named: the holding is just recorded, no money moves.
-        if (paid_from_account_id === undefined || paid_from_account_id === null || paid_from_account_id === '') {
-            const result = await insertHolding(pool);
-            return res.status(201).json({ investment: withComputedFields(result.rows[0]) });
+        const payFromBank = !(paid_from_account_id === undefined || paid_from_account_id === null || paid_from_account_id === '');
+        const amount = round2(roundUnits(units) * parseFloat(purchase_price_per_unit));
+        if (payFromBank) {
+            if (!(amount > 0))
+                return res.status(400).json({ error: 'To pay from a bank account, units times purchase price must be more than 0.' });
+            if (!(await ownsBankAccount(req.user.id, paid_from_account_id)))
+                return res.status(400).json({ error: 'Invalid paid_from_account_id.' });
         }
 
-        const amount = round2(roundUnits(units) * parseFloat(purchase_price_per_unit));
-        if (!(amount > 0))
-            return res.status(400).json({ error: 'To pay from a bank account, units times purchase price must be more than 0.' });
-        if (!(await ownsBankAccount(req.user.id, paid_from_account_id)))
-            return res.status(400).json({ error: 'Invalid paid_from_account_id.' });
-
         const client = await pool.connect();
-        let holding, transaction;
+        let holding, isNewHolding, transaction = null;
         try {
             await client.query('BEGIN');
-            holding = (await insertHolding(client)).rows[0];
-            const ledgerId = await insertLedgerEntry(client, {
-                investmentId: holding.id, userId: req.user.id, type: 'buy', units: roundUnits(units),
-                price: purchase_price_per_unit, date: purchase_date, notes, avgBefore: purchase_price_per_unit,
-            });
-            transaction = await insertLinkedTransaction(client, {
-                userId: req.user.id, type: 'expense', amount, description: `Bought ${name}`,
-                date: purchase_date, accountId: Number(paid_from_account_id), ledgerId,
-            });
+            let ledgerId;
+            ({ investment: holding, isNewHolding, ledgerId } = await buyIntoHolding(client, {
+                userId: req.user.id, type, name, ticker: ticker_or_folio, units,
+                costPrice: parseFloat(purchase_price_per_unit), currentPrice: parseFloat(current_nav_or_price),
+                date: purchase_date, accountLabel: account_label, notes,
+            }));
+            if (payFromBank) {
+                transaction = await insertLinkedTransaction(client, {
+                    userId: req.user.id, type: 'expense', amount, description: `Bought ${name.trim()}`,
+                    date: purchase_date, accountId: Number(paid_from_account_id), ledgerId,
+                });
+            }
             await client.query('COMMIT');
         } catch (err) {
             await client.query('ROLLBACK');
@@ -169,8 +168,8 @@ router.post('/', async (req, res) => {
         } finally {
             client.release();
         }
-        res.status(201).json({ investment: withComputedFields(holding), transaction });
-        learnInBackground(pool, req.user.id, transaction);
+        res.status(201).json({ investment: withComputedFields(holding), is_new_holding: isNewHolding, ...(transaction ? { transaction } : {}) });
+        if (transaction) learnInBackground(pool, req.user.id, transaction);
     } catch (err) {
         console.error('[Investments]', err.message);
         res.status(500).json({ error: 'Server error.' });
@@ -193,6 +192,8 @@ router.patch('/:id', async (req, res) => {
             return res.status(400).json({ error: 'current_nav_or_price must be 0 or greater.' });
         if (units !== undefined && (!isPositiveNumber(units) || !(roundUnits(units) > 0)))
             return res.status(400).json({ error: 'units must be greater than 0.' });
+        if (name !== undefined && name !== null && (typeof name !== 'string' || !name.trim()))
+            return res.status(400).json({ error: 'name can\'t be blank.' });
 
         const updateHolding = (db) => db.query(
             `UPDATE investments SET
@@ -203,7 +204,7 @@ router.patch('/:id', async (req, res) => {
                notes = COALESCE($5, notes),
                updated_at = NOW()
              WHERE id = $6 AND user_id = $7 RETURNING *`,
-            [current_nav_or_price, units, name, account_label, notes, req.params.id, req.user.id]
+            [current_nav_or_price, units, typeof name === 'string' ? name.trim() : name, account_label, notes, req.params.id, req.user.id]
         );
 
         // Units set by hand are no longer what the buys and sales add up to, so

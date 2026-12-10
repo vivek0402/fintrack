@@ -121,3 +121,77 @@ describe('cost basis follows what was paid (POST /api/transactions)', () => {
         expect(res.body.error).toBe('That amount is too large.');
     });
 });
+
+describe('POST /api/investments adds to an existing holding', () => {
+    const body = { type: 'stock', name: '  infy ', units: 5, purchase_price_per_unit: 200, current_nav_or_price: 210, purchase_date: '2026-01-05' };
+    const existing = { id: 'inv-1', units: '5.000000', purchase_price_per_unit: '100.0000', current_nav_or_price: '120.0000' };
+    const handlers = (row, extra = []) => [
+        ...extra,
+        [/SELECT \* FROM investments .*FOR UPDATE/, row ? [row] : []],
+        [/UPDATE investments SET/, [{ id: 'inv-1', units: '10', purchase_price_per_unit: '150', current_nav_or_price: '210' }]],
+        [/INSERT INTO investments/, [{ id: 'inv-new', units: '5', purchase_price_per_unit: '200', current_nav_or_price: '210' }]],
+        [/INSERT INTO investment_transactions/, [{ id: 'led-1' }]],
+    ];
+
+    test('same name in another case: weighted average, a buy ledger row, no second row', async () => {
+        const client = fakeClient(handlers(existing));
+        const res = await request(buildApp()).post('/api/investments').send(body);
+        expect(res.status).toBe(201);
+        expect(ran(client, /INSERT INTO investments/)).toHaveLength(0);
+        const [, sel] = ran(client, /SELECT \* FROM investments/)[0];
+        expect(sel.slice(0, 3)).toEqual(['user-123', 'stock', 'infy']);
+        const [, upd] = ran(client, /UPDATE investments SET/)[0];
+        expect(upd.slice(0, 3)).toEqual([10, 150, 210]);
+        const [, led] = ran(client, /INSERT INTO investment_transactions/)[0];
+        expect(led.slice(2, 5)).toEqual(['buy', 5, 200]);
+        expect(Number(led[7])).toBe(100);
+        expect(ran(client, /pg_advisory_xact_lock/).length).toBeGreaterThan(0);
+        expect(ran(client, /^COMMIT/)).toHaveLength(1);
+        expect(ran(client, /INSERT INTO transactions/)).toHaveLength(0);
+    });
+
+    test('a sold-out holding is revived at the new price', async () => {
+        const client = fakeClient(handlers({ ...existing, units: '0.000000' }));
+        await request(buildApp()).post('/api/investments').send(body);
+        expect(ran(client, /UPDATE investments SET/)[0][1].slice(0, 3)).toEqual([5, 200, 210]);
+    });
+
+    test('a new holding is inserted, with its ledger row, when nothing matches', async () => {
+        const client = fakeClient(handlers(null));
+        const res = await request(buildApp()).post('/api/investments').send({ ...body, ticker_or_folio: ' INFY ' });
+        expect(res.status).toBe(201);
+        const [, ins] = ran(client, /INSERT INTO investments/)[0];
+        expect(ins.slice(1, 4)).toEqual(['stock', 'infy', 'INFY']);
+        expect(ran(client, /INSERT INTO investment_transactions/)).toHaveLength(1);
+        expect(ran(client, /pg_advisory_xact_lock/)).toHaveLength(2); // name and ticker
+    });
+
+    test('with a bank account the linked expense goes on the existing holding', async () => {
+        pool.query.mockResolvedValueOnce({ rows: [{ id: 7 }] });
+        const client = fakeClient(handlers(existing, [
+            [/is_investment_category = true ORDER BY/, [{ id: 'cat-inv' }]],
+            [/INSERT INTO transactions/, [{ id: 'tx-1' }]],
+        ]));
+        const res = await request(buildApp()).post('/api/investments').send({ ...body, paid_from_account_id: 7 });
+        expect(res.status).toBe(201);
+        expect(ran(client, /INSERT INTO transactions/)[0][1][3]).toBe(1000);
+        expect(ran(client, /INSERT INTO investments/)).toHaveLength(0);
+    });
+
+    test.each(['', '   ', 5])('name %p is a 400', async name => {
+        const res = await request(buildApp()).post('/api/investments').send({ ...body, name });
+        expect(res.status).toBe(400);
+        expect(pool.connect).not.toHaveBeenCalled();
+    });
+
+    test('PATCH with a blank name is a 400; a real name is trimmed', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 'inv-1', user_id: 'user-123', units: '5' }] });
+        let res = await request(buildApp()).patch('/api/investments/inv-1').send({ name: '   ' });
+        expect(res.status).toBe(400);
+        pool.query.mockReset();
+        pool.query.mockResolvedValue({ rows: [{ id: 'inv-1', user_id: 'user-123', units: '5', name: 'X', purchase_price_per_unit: '1', current_nav_or_price: '1' }] });
+        res = await request(buildApp()).patch('/api/investments/inv-1').send({ name: ' Infy ' });
+        expect(res.status).toBe(200);
+        expect(pool.query.mock.calls[1][1][2]).toBe('Infy');
+    });
+});

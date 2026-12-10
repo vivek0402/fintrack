@@ -2,6 +2,7 @@ process.env.JWT_SECRET = 'test-secret';
 
 jest.mock('../src/db/pool', () => ({
     query: jest.fn(),
+    connect: jest.fn(),
 }));
 jest.mock('../src/middleware/auth', () => (req, res, next) => {
     req.user = { id: 'user-123', email: 'test@example.com' };
@@ -20,6 +21,17 @@ function buildApp() {
     app.use('/api/investments', investmentsRouter);
     app.use('/api/analytics', analyticsRouter);
     return app;
+}
+
+// POST /api/investments runs in a DB transaction: no existing holding, the
+// insert returns `row`.
+function useNewHoldingClient(row) {
+    const client = {
+        query: jest.fn(async (sql) => ({ rows: /^INSERT INTO investments/.test(sql.trim()) ? [row] : /^INSERT INTO investment_transactions/.test(sql.trim()) ? [{ id: 'led-1' }] : [] })),
+        release: jest.fn(),
+    };
+    pool.connect.mockResolvedValue(client);
+    return client;
 }
 
 function makeInvestment(overrides = {}) {
@@ -57,7 +69,7 @@ describe('POST /api/investments', () => {
     ])('judges purchase_date %s against the IST date, not UTC', async (purchase_date, status) => {
         jest.useFakeTimers({ now: new Date('2026-12-09T20:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
         try {
-            pool.query.mockResolvedValue({ rows: [makeInvestment({ purchase_date })] });
+            useNewHoldingClient(makeInvestment({ purchase_date }));
             const res = await request(buildApp()).post('/api/investments').send({
                 type: 'mutual_fund', name: 'Test Fund', units: 10,
                 purchase_price_per_unit: 100, current_nav_or_price: 120, purchase_date,
@@ -69,8 +81,7 @@ describe('POST /api/investments', () => {
     });
 
     test('creates a valid investment and returns computed fields', async () => {
-        const row = makeInvestment();
-        pool.query.mockResolvedValueOnce({ rows: [row] });
+        useNewHoldingClient(makeInvestment());
 
         const res = await request(buildApp()).post('/api/investments').send({
             type: 'mutual_fund',

@@ -137,12 +137,16 @@ describe('POST /api/investments with paid_from_account_id', () => {
         expect(pool.connect).not.toHaveBeenCalled();
     });
 
-    test('without the account no transaction is created', async () => {
-        pool.query.mockResolvedValueOnce({ rows: [holding] });
+    test('without the account no transaction is created, but the buy is on the ledger', async () => {
+        const client = fakeClient([
+            [/INSERT INTO investments /, [holding]],
+            [/INSERT INTO investment_transactions/, [{ id: 'led-1' }]],
+        ]);
         const res = await request(buildApp()).post('/api/investments').send(body);
         expect(res.status).toBe(201);
         expect(res.body.transaction).toBeUndefined();
-        expect(pool.connect).not.toHaveBeenCalled();
+        expect(ran(client, /INSERT INTO transactions/)).toHaveLength(0);
+        expect(ran(client, /INSERT INTO investment_transactions/)).toHaveLength(1);
     });
 });
 
