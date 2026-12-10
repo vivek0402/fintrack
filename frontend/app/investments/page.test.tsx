@@ -121,8 +121,8 @@ describe('add investment: where the money came from', () => {
         vi.setSystemTime(new Date('2026-12-09T20:00:00Z'));
         await openAdd();
         fillAdd();
-        type('inv-date', '2026-12-10');
-        expect(byId('inv-date').max).toBe('2026-12-10');
+        fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+        expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe('true');
         submitAdd();
         await waitFor(() => expect(investmentAPI.create).toHaveBeenCalledWith(expect.objectContaining({ purchase_date: '2026-12-10' })));
     });
@@ -150,7 +150,7 @@ describe('sell or withdraw', () => {
         expect(screen.getByText('Reliance: sell or withdraw')).toBeTruthy();
         expect(screen.getByText('Units to sell (you have 10)')).toBeTruthy();
         expect(byId('sell-price').value).toBe('120');
-        expect(byId('sell-date').value).toBe(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+        expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe('true');
         expect(chipLabels('sell-to-label')).toEqual(['Into HDFC', 'Into ICICI', 'Not into a bank']);
         expect(chip('Into HDFC').getAttribute('aria-pressed')).toBe('true');
     });
@@ -193,7 +193,6 @@ describe('sell or withdraw', () => {
         ['sell-units', '0', 'Units must be greater than 0.'],
         ['sell-units', '11', 'You only have 10 units.'],
         ['sell-price', '-1', 'Must be 0 or greater.'],
-        ['sell-date', '2999-01-01', 'Date cannot be in the future.'],
     ])('refuses %s = %s', async (field, value, message) => {
         await openSell();
         type('sell-units', '1');

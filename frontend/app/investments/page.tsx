@@ -11,6 +11,7 @@ import { CardHeader, TextAction, Rows, Stat } from '@/components/ui/CardParts';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
+import { DateChoice } from '@/components/ui/DateChoice';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { toast } from '@/store/toastStore';
@@ -538,8 +539,7 @@ export default function InvestmentsPage() {
                             {formErrors.units && <p style={errSt}>{formErrors.units}</p>}
                         </div>
                         <div>
-                            <label htmlFor="inv-date" style={labelSt}>Purchase date</label>
-                            <input id="inv-date" type="date" max={today()} style={inputSt} value={form.purchase_date} onChange={e => handleFieldChange('purchase_date', e.target.value)} onBlur={() => handleFieldBlur('purchase_date')} />
+                            <DateChoice id="inv-date" label="Purchase date" max={today()} value={form.purchase_date} onChange={d => handleFieldChange('purchase_date', d)} />
                             {formErrors.purchase_date && <p style={errSt}>{formErrors.purchase_date}</p>}
                         </div>
                     </div>
@@ -605,8 +605,7 @@ export default function InvestmentsPage() {
                             {sellErrors.price && <p style={errSt}>{sellErrors.price}</p>}
                         </div>
                         <div>
-                            <label htmlFor="sell-date" style={labelSt}>Date</label>
-                            <input id="sell-date" type="date" max={today()} style={inputSt} value={sellForm.date} onChange={e => setSellField('date', e.target.value)} />
+                            <DateChoice id="sell-date" label="Date" max={today()} value={sellForm.date} onChange={d => setSellField('date', d)} />
                             {sellErrors.date && <p style={errSt}>{sellErrors.date}</p>}
                         </div>
                         {banks.length > 0 && (
