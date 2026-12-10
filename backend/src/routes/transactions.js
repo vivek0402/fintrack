@@ -318,6 +318,16 @@ router.post('/', async (req, res) => {
                         // existing holding and both INSERT a duplicate.
                         // The lock and read are only for avgBefore.
                         await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`${req.user.id}:scheme:${scheme_code}`]);
+                        await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`${req.user.id}:mutual_fund:name:${name.trim().toLowerCase()}`]);
+                        // A fund typed by hand earlier is this same fund: give it the scheme code so the upsert merges into it.
+                        await client.query(
+                            `UPDATE investments SET scheme_code = $2 WHERE id = (
+                                SELECT id FROM investments WHERE user_id = $1 AND type = 'mutual_fund' AND scheme_code IS NULL
+                                  AND LOWER(TRIM(name)) = LOWER($3)
+                                  AND NOT EXISTS (SELECT 1 FROM investments WHERE user_id = $1 AND scheme_code = $2)
+                                ORDER BY units DESC, created_at LIMIT 1 FOR UPDATE)`,
+                            [req.user.id, scheme_code, name.trim()]
+                        );
                         const { rows: held } = await client.query(
                             `SELECT * FROM investments WHERE user_id = $1 AND scheme_code = $2 FOR UPDATE`,
                             [req.user.id, scheme_code]

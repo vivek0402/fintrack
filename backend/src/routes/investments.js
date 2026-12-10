@@ -196,7 +196,7 @@ router.patch('/:id', async (req, res) => {
             return res.status(400).json({ error: 'units must be greater than 0.' });
         if (name !== undefined && name !== null && (typeof name !== 'string' || !name.trim()))
             return res.status(400).json({ error: 'name can\'t be blank.' });
-        if (holdingTooLarge(units ?? 0, current_nav_or_price ?? 0))
+        if (holdingTooLarge(units ?? existing.rows[0].units ?? 0, current_nav_or_price ?? 0))
             return res.status(400).json({ error: TOO_LARGE });
 
         const updateHolding = (db) => db.query(

@@ -23,6 +23,7 @@ const holdingTooLarge = (units, ...prices) => {
 
 // The price that goes into the cost basis. A buy's bank amount can differ from
 // units x typed price (fees, rounding): from 0.50 up, what was paid wins.
+// shortcut: the price is stored to 4 dp, so units x cost can differ from the amount by a paisa; store the paid total if that ever matters.
 function costPriceOf(amount, units, typedPrice) {
     const u = roundUnits(units);
     const typed = parseFloat(typedPrice);
@@ -231,6 +232,11 @@ async function updateLedgerEntry(client, userId, ledgerId, { amount, date }) {
     const { entry, holding, entries } = locked;
     if (amount !== undefined && !(round4(amount / Number(entry.units)) < 1e11)) return TOO_LARGE;
 
+    if (date !== undefined && entry.transaction_type === 'sell') {
+        const { rows: [{ first }] } = await client.query('SELECT purchase_date::text AS first FROM investments WHERE id = $1', [holding.id]);
+        if (first && String(date).slice(0, 10) < first)
+            return `You can't sell before you bought it. This holding's purchase date is ${first}, so pick that day or later.`;
+    }
     if (date !== undefined) {
         await client.query('UPDATE investment_transactions SET transaction_date = $1 WHERE id = $2', [date, ledgerId]);
     }

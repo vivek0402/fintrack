@@ -332,3 +332,47 @@ describe('absurd values are a plain 400', () => {
         expect(require('../src/utils/investmentLedger').holdingTooLarge(10, 12.3456)).toBe(false);
     });
 });
+
+describe('review follow-ups', () => {
+    test('PATCH price is size-checked against the units already held', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 'inv-1', user_id: 'user-123', units: '1000000000' }] });
+        const res = await request(buildApp()).patch('/api/investments/inv-1').send({ current_nav_or_price: 1e9 });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe('That amount is too large.');
+    });
+
+    test('a linked sale cannot be moved before the purchase date', async () => {
+        const linked = { id: 'tx-1', type: 'income', amount: '2000.00', category_id: 'cat-inv', goal_id: null, investment_transaction_id: 'led-1' };
+        pool.query.mockResolvedValue({ rows: [linked] });
+        const client = fakeClient([
+            [/purchase_date::text AS first/, [{ first: '2026-03-10' }]],
+            [/SELECT \* FROM transactions .* FOR UPDATE/, [linked]],
+            [/^UPDATE transactions/, [linked]],
+            [/SELECT investment_id FROM investment_transactions/, [{ investment_id: 'inv-1' }]],
+            [/FROM investment_transactions WHERE id = \$1/, [{ id: 'led-1', investment_id: 'inv-1', seq: '2', transaction_type: 'sell', units: '1', price_per_unit: '1', avg_price_before: '1' }]],
+            [/FROM investments WHERE id = \$1/, [{ id: 'inv-1', units: '1', purchase_price_per_unit: '1' }]],
+            [/FROM investment_transactions WHERE investment_id/, [{ id: 'led-1', transaction_type: 'sell', units: '1', price_per_unit: '1', avg_price_before: '1' }]],
+        ]);
+        const res = await request(buildApp()).put('/api/transactions/tx-1').send({ date: '2026-03-01' });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toMatch(/before you bought/);
+        expect(ran(client, /^COMMIT/)).toHaveLength(0);
+    });
+
+    test('a scheme-code buy adopts a hand-typed holding of the same name', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 7 }] });
+        const client = fakeClient([
+            [/SELECT id FROM bank_accounts/, [{ id: 7 }]],
+            [/INSERT INTO transactions/, [{ id: 'tx-1', date: '2026-01-05', type: 'expense' }]],
+            [/INSERT INTO investments/, [{ id: 'inv-1', units: '10', purchase_price_per_unit: '500', current_nav_or_price: '480' }]],
+            [/INSERT INTO investment_transactions/, [{ id: 'led-1' }]],
+        ]);
+        await request(buildApp()).post('/api/transactions').send({
+            type: 'expense', amount: 4800, description: 'Buy', date: '2026-01-05', payment_method: 'UPI', account_id: 7,
+            investment_details: { type: 'mutual_fund', name: 'Axis Bluechip', units: 10, price_per_unit: 480, scheme_code: '12345' },
+        });
+        const adopt = ran(client, /UPDATE investments SET scheme_code/);
+        expect(adopt).toHaveLength(1);
+        expect(adopt[0][1]).toEqual(['user-123', '12345', 'Axis Bluechip']);
+    });
+});
