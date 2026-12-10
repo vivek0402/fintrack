@@ -78,7 +78,7 @@ describe('replayLedger', () => {
             .toMatchObject({ ok: true, units: 10, avg: 100 });
         // 10 @ 100, sell 5, buy 5 @ 200 -> 10 @ 150. Without the sale: 15 @ 133.33.
         expect(replayLedger(10, 150, [sell('s', 5, 1, 100), buy('b', 5, 200, 100)], { remove: true }))
-            .toMatchObject({ ok: true, units: 15, avg: 133.33 });
+            .toMatchObject({ ok: true, units: 15, avg: 133.3333 });
     });
 
     test('a new price on a buy changes the average and not the units', () => {

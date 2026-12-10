@@ -4,6 +4,8 @@
 const { weightedAverageBuy } = require('./investmentMath');
 
 const round2 = n => Math.round(n * 100 * (1 + Number.EPSILON)) / 100;
+// Unit prices (NAV, share price, average cost) are NUMERIC(15,4); money is 2 dp.
+const round4 = n => Math.round(n * 10000 * (1 + Number.EPSILON)) / 10000;
 // investments.units is NUMERIC(20,6); round first so the holding, the ledger and
 // the money all agree (and 0.0000001 units is rejected as zero).
 const roundUnits = n => Math.round(parseFloat(n) * 1e6) / 1e6;
@@ -30,7 +32,7 @@ function replayLedger(currentUnits, currentAvg, entries, { remove = false, price
         } else {
             const next = weightedAverageBuy(units, avg, roundUnits(e.units), Number(unitPrice));
             units = roundUnits(next.newUnits);
-            avg = round2(next.newPrice);
+            avg = round4(next.newPrice);
         }
         if (units < 0) { short = true; units = 0; }
     };
@@ -172,7 +174,7 @@ async function updateLedgerEntry(client, userId, ledgerId, { amount, date }) {
     }
     if (amount === undefined) return;
 
-    const price = round2(amount / Number(entry.units));
+    const price = round4(amount / Number(entry.units));
     await client.query('UPDATE investment_transactions SET price_per_unit = $1 WHERE id = $2', [price, ledgerId]);
     if (entry.transaction_type !== 'buy') return; // a sale price never moves the average
 
@@ -182,6 +184,6 @@ async function updateLedgerEntry(client, userId, ledgerId, { amount, date }) {
 }
 
 module.exports = {
-    round2, roundUnits, replayLedger, insertLedgerEntry, ensureInvestmentCategory,
+    round2, round4, roundUnits, replayLedger, insertLedgerEntry, ensureInvestmentCategory,
     insertLinkedTransaction, reverseLedgerEntry, updateLedgerEntry,
 };
