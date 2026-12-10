@@ -10,6 +10,7 @@ const { suggest, learnInBackground, unlearnInBackground, relearnInBackground } =
 const { collectEntrySignals } = require('../utils/txEntrySignals');
 const { checkLargeCharge } = require('../utils/largeChargeAlert');
 const { isOffBankSpend } = require('../utils/offBankSpend');
+const { istDateStr } = require('../utils/istDate');
 const router = express.Router();
 
 router.use(auth);
@@ -599,6 +600,8 @@ router.put('/:id', async (req, res) => {
         if (existing.rows.length === 0)
             return res.status(404).json({ error: 'Transaction not found.' });
         let before = existing.rows[0];
+        if (before.investment_transaction_id && date !== undefined && date.slice(0, 10) > istDateStr())
+            return res.status(400).json({ error: 'A buy or sale can\'t be dated in the future.' });
 
         // credit_card_id: explicitly clear it (not just leave stale) whenever the
         // client sends payment_method other than 'Credit Card', or sends

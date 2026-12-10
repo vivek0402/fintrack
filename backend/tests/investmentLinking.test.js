@@ -153,7 +153,7 @@ describe('POST /api/investments with paid_from_account_id', () => {
 describe('POST /api/investments/:id/sell', () => {
     const holding = { id: 'inv-1', user_id: 'user-123', name: 'Infy', units: '10.000000', purchase_price_per_unit: '100.00', current_nav_or_price: '110.00' };
     const handlers = () => [
-        [/SELECT \* FROM investments .* FOR UPDATE/, [holding]],
+        [/FROM investments WHERE id = \$1 .* FOR UPDATE/, [holding]],
         [/UPDATE investments SET units = units -/, [{ ...holding, units: '6.000000' }]],
         [/INSERT INTO investment_transactions/, [{ id: 'led-2' }]],
         [/is_investment_category = true ORDER BY/, [{ id: 'cat-inv' }]],

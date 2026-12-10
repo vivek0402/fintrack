@@ -195,12 +195,13 @@ describe('DELETE /api/investments/:id', () => {
 
     test('removes the investment', async () => {
         pool.query.mockResolvedValueOnce({ rows: [{ id: 'inv-1', user_id: 'user-123' }] });
-        pool.query.mockResolvedValueOnce({ rows: [{ id: 'inv-1' }] });
+        pool.query.mockResolvedValueOnce({ rows: [{ n: 2 }] });
 
         const res = await request(buildApp()).delete('/api/investments/inv-1');
 
         expect(res.status).toBe(200);
         expect(res.body.message).toBe('Investment deleted');
+        expect(res.body.keptTransactions).toBe(2);
     });
 });
 

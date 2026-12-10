@@ -195,3 +195,57 @@ describe('POST /api/investments adds to an existing holding', () => {
         expect(pool.query.mock.calls[1][1][2]).toBe('Infy');
     });
 });
+
+describe('sale date', () => {
+    const holding = { id: 'inv-1', user_id: 'user-123', name: 'Infy', units: '10.000000', purchase_price_per_unit: '100', purchase_date_text: '2026-03-10' };
+    const sell = date => {
+        pool.query.mockResolvedValueOnce({ rows: [{ id: 'inv-1', user_id: 'user-123' }] });
+        const client = fakeClient([
+            [/FROM investments WHERE id = \$1 .* FOR UPDATE/, [holding]],
+            [/UPDATE investments SET units = units -/, [{ ...holding, units: '6' }]],
+            [/INSERT INTO investment_transactions/, [{ id: 'led-2' }]],
+        ]);
+        return request(buildApp()).post('/api/investments/inv-1/sell').send({ units: 4, price_per_unit: 120, date }).then(res => ({ res, client }));
+    };
+
+    test('before the purchase date is a plain 400 and nothing is written', async () => {
+        const { res, client } = await sell('2026-03-09');
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("You can't sell before you bought it. This holding's purchase date is 2026-03-10, so pick that day or later.");
+        expect(ran(client, /INSERT|UPDATE investments/)).toHaveLength(0);
+        expect(ran(client, /^ROLLBACK/)).toHaveLength(1);
+    });
+
+    test.each(['2026-03-10', '2026-04-01'])('%s is fine', async date => {
+        expect((await sell(date)).res.status).toBe(201);
+    });
+});
+
+describe('PUT /api/transactions/:id on a linked row: date', () => {
+    const linked = { id: 'tx-1', type: 'expense', amount: '2000.00', category_id: 'cat-inv', goal_id: null, investment_transaction_id: 'led-1' };
+
+    test('a future date is a plain 400, before anything is locked', async () => {
+        pool.query.mockResolvedValue({ rows: [linked] });
+        const res = await request(buildApp()).put('/api/transactions/tx-1').send({ date: '2999-01-01' });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("A buy or sale can't be dated in the future.");
+        expect(pool.connect).not.toHaveBeenCalled();
+    });
+
+    test('an ordinary row may still be dated in the future', async () => {
+        pool.query.mockResolvedValue({ rows: [{ ...linked, investment_transaction_id: null }] });
+        fakeClient([[/^UPDATE transactions/, [linked]]]);
+        const res = await request(buildApp()).put('/api/transactions/tx-1').send({ date: '2999-01-01' });
+        expect(res.status).toBe(200);
+    });
+});
+
+describe('DELETE /api/investments/:id', () => {
+    test('says how many transactions were kept', async () => {
+        pool.query.mockResolvedValueOnce({ rows: [{ id: 'inv-1', user_id: 'user-123' }] });
+        pool.query.mockResolvedValueOnce({ rows: [{ n: 3 }] });
+        const res = await request(buildApp()).delete('/api/investments/inv-1');
+        expect(res.body).toEqual({ message: 'Investment deleted', keptTransactions: 3 });
+        expect(pool.query.mock.calls[1][0]).toMatch(/DELETE FROM investments/);
+    });
+});

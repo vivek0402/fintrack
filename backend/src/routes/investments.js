@@ -274,12 +274,16 @@ router.post('/:id/sell', async (req, res) => {
             await client.query('BEGIN');
             // Row lock: two sales arriving together must not both pass the check.
             const { rows: [held] } = await client.query(
-                'SELECT * FROM investments WHERE id = $1 AND user_id = $2 FOR UPDATE',
+                'SELECT *, purchase_date::text AS purchase_date_text FROM investments WHERE id = $1 AND user_id = $2 FOR UPDATE',
                 [req.params.id, req.user.id]
             );
             if (!held) {
                 await client.query('ROLLBACK');
                 return res.status(404).json({ error: 'Investment not found.' });
+            }
+            if (held.purchase_date_text && date.slice(0, 10) < held.purchase_date_text) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: `You can't sell before you bought it. This holding's purchase date is ${held.purchase_date_text}, so pick that day or later.` });
             }
             if (soldUnits > Number(held.units)) {
                 await client.query('ROLLBACK');
@@ -327,8 +331,17 @@ router.delete('/:id', async (req, res) => {
         if (existing.rows[0].user_id !== req.user.id)
             return res.status(403).json({ error: 'Forbidden.' });
 
-        await pool.query('DELETE FROM investments WHERE id = $1 AND user_id = $2', [req.params.id, req.user.id]);
-        res.json({ message: 'Investment deleted' });
+        // One statement: the count is taken from the snapshot before the cascade
+        // unlinks those transactions.
+        const { rows: [kept] } = await pool.query(
+            `WITH kept AS (
+                SELECT COUNT(*)::int AS n FROM transactions
+                WHERE user_id = $2 AND investment_transaction_id IN (SELECT id FROM investment_transactions WHERE investment_id = $1)
+             ), gone AS (DELETE FROM investments WHERE id = $1 AND user_id = $2 RETURNING id)
+             SELECT n FROM kept`,
+            [req.params.id, req.user.id]
+        );
+        res.json({ message: 'Investment deleted', keptTransactions: kept ? kept.n : 0 });
     } catch (err) {
         console.error('[Investments]', err.message);
         res.status(500).json({ error: 'Server error.' });
