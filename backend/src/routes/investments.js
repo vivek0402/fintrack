@@ -2,7 +2,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const auth = require('../middleware/auth');
 const { isPositiveNumber, isNonNegativeNumber, isValidDateString, isValidInvestmentType } = require('../utils/validation');
-const { round2, roundUnits, insertLedgerEntry, insertLinkedTransaction, buyIntoHolding } = require('../utils/investmentLedger');
+const { round2, roundUnits, insertLedgerEntry, insertLinkedTransaction, buyIntoHolding, holdingTooLarge, amountTooLarge, TOO_LARGE } = require('../utils/investmentLedger');
 const { istDateStr } = require('../utils/istDate');
 const { learnInBackground } = require('../utils/txClassifierStore');
 const router = express.Router();
@@ -135,6 +135,8 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ error: 'purchase_date must be a valid date (YYYY-MM-DD).' });
         if (purchase_date.slice(0, 10) > istDateStr())
             return res.status(400).json({ error: 'purchase_date cannot be in the future.' });
+        if (holdingTooLarge(units, purchase_price_per_unit, current_nav_or_price))
+            return res.status(400).json({ error: TOO_LARGE });
 
         const payFromBank = !(paid_from_account_id === undefined || paid_from_account_id === null || paid_from_account_id === '');
         const amount = round2(roundUnits(units) * parseFloat(purchase_price_per_unit));
@@ -194,6 +196,8 @@ router.patch('/:id', async (req, res) => {
             return res.status(400).json({ error: 'units must be greater than 0.' });
         if (name !== undefined && name !== null && (typeof name !== 'string' || !name.trim()))
             return res.status(400).json({ error: 'name can\'t be blank.' });
+        if (holdingTooLarge(units ?? 0, current_nav_or_price ?? 0))
+            return res.status(400).json({ error: TOO_LARGE });
 
         const updateHolding = (db) => db.query(
             `UPDATE investments SET
@@ -267,6 +271,8 @@ router.post('/:id/sell', async (req, res) => {
         const soldUnits = roundUnits(units);
         const price = parseFloat(price_per_unit);
         const proceeds = round2(soldUnits * price);
+        if (holdingTooLarge(units, price) || amountTooLarge(proceeds))
+            return res.status(400).json({ error: TOO_LARGE });
 
         const client = await pool.connect();
         let holding, transaction = null;

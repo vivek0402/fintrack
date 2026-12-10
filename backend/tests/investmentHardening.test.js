@@ -249,3 +249,79 @@ describe('DELETE /api/investments/:id', () => {
         expect(pool.query.mock.calls[1][0]).toMatch(/DELETE FROM investments/);
     });
 });
+
+describe('absurd values are a plain 400', () => {
+    const TOO_LARGE = 'That amount is too large.';
+
+    test('POST /api/transactions: amount above NUMERIC(12,2)', async () => {
+        const res = await request(buildApp()).post('/api/transactions').send({ type: 'expense', amount: 1e15, description: 'x', date: '2026-01-05' });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+    });
+
+    test('POST /api/transactions: units 1e9 x price 1e9', async () => {
+        const res = await request(buildApp()).post('/api/transactions').send({
+            type: 'expense', amount: 5000, description: 'x', date: '2026-01-05',
+            investment_details: { type: 'stock', name: 'Infy', units: 1e9, price_per_unit: 1e9 },
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+        expect(pool.connect).not.toHaveBeenCalled();
+    });
+
+    test('POST /api/investments: units 1e9 x price 1e9', async () => {
+        const res = await request(buildApp()).post('/api/investments').send({
+            type: 'stock', name: 'Infy', units: 1e9, purchase_price_per_unit: 1e9, current_nav_or_price: 1, purchase_date: '2026-01-05',
+        });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+    });
+
+    test('POST /api/investments: units beyond the column, price 0', async () => {
+        const res = await request(buildApp()).post('/api/investments').send({
+            type: 'stock', name: 'Infy', units: 1e20, purchase_price_per_unit: 0, current_nav_or_price: 1, purchase_date: '2026-01-05',
+        });
+        expect(res.status).toBe(400);
+    });
+
+    test('PATCH a current price beyond the column', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 'inv-1', user_id: 'user-123', units: '5' }] });
+        const res = await request(buildApp()).patch('/api/investments/inv-1').send({ current_nav_or_price: 1e12 });
+        expect(res.status).toBe(400);
+    });
+
+    test('sale proceeds', async () => {
+        pool.query.mockResolvedValueOnce({ rows: [{ id: 'inv-1', user_id: 'user-123' }] });
+        const res = await request(buildApp()).post('/api/investments/inv-1/sell').send({ units: 1e9, price_per_unit: 1e9, date: '2026-01-05' });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+    });
+
+    test('PUT amount 1e15', async () => {
+        const res = await request(buildApp()).put('/api/transactions/tx-1').send({ amount: 1e15 });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+    });
+
+    test('PUT on a linked row whose new price per unit would not fit', async () => {
+        const linked = { id: 'tx-1', type: 'expense', amount: '2000.00', category_id: 'cat-inv', goal_id: null, investment_transaction_id: 'led-1' };
+        pool.query.mockResolvedValue({ rows: [linked] });
+        const client = fakeClient([
+            [/SELECT \* FROM transactions .* FOR UPDATE/, [linked]],
+            [/^UPDATE transactions/, [linked]],
+            [/SELECT investment_id FROM investment_transactions/, [{ investment_id: 'inv-1' }]],
+            [/FROM investment_transactions WHERE id = \$1/, [{ id: 'led-1', investment_id: 'inv-1', seq: '1', transaction_type: 'buy', units: '0.000001', price_per_unit: '1', avg_price_before: '1' }]],
+            [/FROM investments WHERE id = \$1/, [{ id: 'inv-1', units: '0.000001', purchase_price_per_unit: '1' }]],
+            [/FROM investment_transactions WHERE investment_id/, [{ id: 'led-1', transaction_type: 'buy', units: '0.000001', price_per_unit: '1', avg_price_before: '1' }]],
+        ]);
+        const res = await request(buildApp()).put('/api/transactions/tx-1').send({ amount: 9999999999 });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe(TOO_LARGE);
+        expect(ran(client, /^ROLLBACK/)).toHaveLength(1);
+        expect(ran(client, /^COMMIT/)).toHaveLength(0);
+    });
+
+    test('a normal sale with 4-decimal price still works', async () => {
+        expect(require('../src/utils/investmentLedger').holdingTooLarge(10, 12.3456)).toBe(false);
+    });
+});

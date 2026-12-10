@@ -14,11 +14,11 @@ const roundUnits = n => Math.round(parseFloat(n) * 1e6) / 1e6;
 // NUMERIC(12,2), units NUMERIC(20,6), unit prices NUMERIC(15,4).
 const TOO_LARGE = 'That amount is too large.';
 const MAX_AMOUNT = 9999999999.99;
-const amountTooLarge = n => !(Number(n) <= MAX_AMOUNT);
+const amountTooLarge = n => !(parseFloat(n) <= MAX_AMOUNT);
 // True when units, a unit price, or units x price would not fit.
 const holdingTooLarge = (units, ...prices) => {
     const u = roundUnits(units);
-    return !(u < 1e14) || prices.some(p => !(Number(p) < 1e11) || amountTooLarge(u * Number(p)));
+    return !(u < 1e14) || prices.some(p => !(parseFloat(p) < 1e11) || amountTooLarge(u * parseFloat(p)));
 };
 
 // The price that goes into the cost basis. A buy's bank amount can differ from
@@ -222,24 +222,27 @@ async function reverseLedgerEntry(client, userId, ledgerId) {
 }
 
 // Carries a linked transaction's new amount and/or date onto its ledger row.
-// The units stay fixed, so a new amount means a new price per unit.
+// The units stay fixed, so a new amount means a new price per unit. Returns a
+// message when that price would not fit (the caller must then ROLLBACK).
 async function updateLedgerEntry(client, userId, ledgerId, { amount, date }) {
     const locked = await lockLedgerEntry(client, userId, ledgerId);
-    if (!locked) return;
+    if (!locked) return null;
     const { entry, holding, entries } = locked;
+    if (amount !== undefined && !(round4(amount / Number(entry.units)) < 1e11)) return TOO_LARGE;
 
     if (date !== undefined) {
         await client.query('UPDATE investment_transactions SET transaction_date = $1 WHERE id = $2', [date, ledgerId]);
     }
-    if (amount === undefined) return;
+    if (amount === undefined) return null;
 
     const price = round4(amount / Number(entry.units));
     await client.query('UPDATE investment_transactions SET price_per_unit = $1 WHERE id = $2', [price, ledgerId]);
-    if (entry.transaction_type !== 'buy') return; // a sale price never moves the average
+    if (entry.transaction_type !== 'buy') return null; // a sale price never moves the average
 
     const result = replayLedger(Number(holding.units), Number(holding.purchase_price_per_unit), entries, { price });
     await client.query('UPDATE investments SET purchase_price_per_unit = $1, updated_at = NOW() WHERE id = $2', [result.avg, holding.id]);
     await saveAverages(client, result.updates);
+    return null;
 }
 
 module.exports = {

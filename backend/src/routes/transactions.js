@@ -572,6 +572,8 @@ router.put('/:id', async (req, res) => {
             return res.status(400).json({ error: "Type must be 'income' or 'expense'." });
         if (amount !== undefined && !isPositiveNumber(amount))
             return res.status(400).json({ error: 'Amount must be a positive number.' });
+        if (amount !== undefined && amountTooLarge(amount))
+            return res.status(400).json({ error: TOO_LARGE });
         if (date !== undefined && !isValidDateString(date))
             return res.status(400).json({ error: 'Date must be a valid date (YYYY-MM-DD).' });
         if (credit_card_id) {
@@ -702,10 +704,14 @@ router.put('/:id', async (req, res) => {
             if (before.investment_transaction_id) {
                 // The form resends the amount on every save; only a real change
                 // may overwrite the price (the paid total can include fees).
-                await updateLedgerEntry(client, req.user.id, before.investment_transaction_id, {
+                const refusal = await updateLedgerEntry(client, req.user.id, before.investment_transaction_id, {
                     amount: newAmount !== parseFloat(before.amount) ? newAmount : undefined,
                     date,
                 });
+                if (refusal) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: refusal });
+                }
             }
 
             const goalChanged = before.goal_id !== newGoalId;
