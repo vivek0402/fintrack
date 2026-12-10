@@ -25,6 +25,7 @@ import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, NoticeRow, Stat, Switch, TONE_TEXT, type Tone } from '@/components/ui/CardParts';
 import { type, truncate } from '@/lib/typography';
 import { Tabs } from '@/components/ui/Tabs';
+import { RecurringInvestmentNote } from '@/components/budgets/RecurringInvestmentNote';
 import { formatDate, fmt as fmtBase, looksLikeEmoji } from '@/lib/utils';
 import { isTransactionWrite, refreshWidgets } from '@/lib/widgets';
 import { groupRecurring, recurringSummary, daysUntil, dueLabel, dueTone } from '@/lib/recurring';
@@ -739,6 +740,7 @@ function BudgetsPageInner() {
                                 <label style={labelSt}>Category</label>
                                 <CategoryField value={recEditForm.category_id} onChange={v => setRecEditForm({ ...recEditForm, category_id: v })} categories={categories} placeholder="Select category" />
                             </div>
+                            <RecurringInvestmentNote type={recEditForm.type} categoryId={recEditForm.category_id} categories={categories} />
                             <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--space-3)' }}>
                                 <Button type="submit" size="sm" isLoading={recEditLoading}>Save changes</Button>
                                 <TextAction quiet onClick={closeRecEditor}>Cancel</TextAction>
@@ -1790,6 +1792,7 @@ function BudgetsPageInner() {
                                     <label style={labelSt}>Category</label>
                                     <CategoryField value={recForm.category_id} onChange={v => setRecForm({ ...recForm, category_id: v })} categories={categories} placeholder="Select category" />
                                 </div>
+                                <RecurringInvestmentNote type={recForm.type} categoryId={recForm.category_id} categories={categories} />
                                 {recFormError && <p role="alert" style={{ ...type.meta, margin: 0, color: 'var(--color-exp-text)' }}>{recFormError}</p>}
                             </form>
                         </Modal>

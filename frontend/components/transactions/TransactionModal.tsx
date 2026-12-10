@@ -24,7 +24,7 @@ import { randomCategoryColor } from '@/lib/categoryColors';
 import { usesBankAccount, suggestAccount, rememberAccount } from '@/lib/accountMemory';
 import { haptics } from '@/lib/haptics';
 import { chipStyle as chipS, chipRow } from '@/lib/chipStyle';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, fmtUnit } from '@/lib/utils';
 import { ctaLabel as buildCtaLabel, canSubmit as canSubmitTx, topChoices, dateChoice, yesterdayOf, trimAmount } from '@/lib/addTx';
 import type { Transaction } from '@/types/finance';
 
@@ -143,6 +143,7 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
     const paymentUsage: Record<string, number> = usePaymentMethodUsage({ enabled: isOpen }).data ?? NO_USAGE;
     const [loading, setLoading]       = useState(false);
     const [error, setError]           = useState('');
+    const [holdingError, setHoldingError] = useState('');
 
     const [mfResults, setMfResults]       = useState<MfSearchResult[]>([]);
     const [mfDropdownOpen, setMfDropdownOpen] = useState(false);
@@ -255,6 +256,12 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
         }
     }, [form.payment_method, cards, isOpen]);
 
+    // Units x price, and how far the typed amount is from it (the server records the cost from the amount at 50 paise or more).
+    const filledHolding = [form.investment.name.trim(), form.investment.units, form.investment.price_per_unit].filter(Boolean).length;
+    const halfFilled = filledHolding > 0 && filledHolding < 3;
+    const holdingTotal = Number(form.investment.units) * Number(form.investment.price_per_unit);
+    const amountNum = Number(form.amount);
+    const holdingGap = holdingTotal > 0 && amountNum > 0 && Math.abs(amountNum - holdingTotal) >= 0.5 ? amountNum - holdingTotal : 0;
     // EMI conversion only makes sense for a new expense charged to a specific
     // card -- if any of those conditions stop holding (payment method changed,
     // card cleared, switched to editing), drop a stale "enabled" flag so a
@@ -394,7 +401,7 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
         e.preventDefault();
         const another = addAnotherRef.current && !isEditing && !isTransfer;
         addAnotherRef.current = false;
-        setError(''); setLoading(true);
+        setError(''); setHoldingError(''); setLoading(true);
         if (isTransfer) {
             if (!form.account_id || !form.to_account_id) { setError(accounts.length < 2 ? 'Moving money needs at least two bank accounts.' : 'Select both From and To accounts.'); setLoading(false); return; }
             if (form.account_id === form.to_account_id) { setError('From and To accounts must differ.'); setLoading(false); return; }
@@ -425,6 +432,11 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                 setLoading(false);
                 return;
             }
+        }
+        if (isInvestmentCategory && !isEditing && halfFilled) {
+            setHoldingError('Fill in the name, units and price, or clear them to save without tracking it.');
+            setLoading(false);
+            return;
         }
         const investmentDetails = (isInvestmentCategory && !isEditing && form.investment.units && form.investment.price_per_unit && form.investment.name)
             ? {
@@ -1080,7 +1092,7 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 'var(--space-3)', background: 'var(--glass-fill-1)', borderRadius: 'var(--radius-md)' }}>
                         <p style={{ ...type.label, margin: 0 }}>Track it as an investment</p>
                         <p style={{ ...type.meta, margin: 0 }}>
-                            Without these, it is only left out of your spending totals.
+                            Without these, it won't show in Investments or your net worth. It is only left out of your spending.
                         </p>
                         <select value={form.investment.type}
                             onChange={e => setForm(prev => ({ ...prev, investment: { ...prev.investment, type: e.target.value, name: '', ticker_or_folio: '', scheme_code: '' } }))}
@@ -1136,14 +1148,26 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                             value={form.investment.account_label}
                             onChange={e => setForm(prev => ({ ...prev, investment: { ...prev.investment, account_label: e.target.value } }))}
                             placeholder="Account label, e.g. Zerodha (optional)" />
-                        {form.investment.units && form.investment.price_per_unit && (
-                            <div style={{ alignSelf: 'flex-start' }}>
-                                <TextAction onClick={() => setForm(prev => ({ ...prev, amount: (parseFloat(prev.investment.units) * parseFloat(prev.investment.price_per_unit)).toFixed(2) }))}>
-                                    Use units × price (₹{(parseFloat(form.investment.units) * parseFloat(form.investment.price_per_unit)).toFixed(2)}) as amount
+                        {holdingError && halfFilled && <p role="alert" style={{ ...type.meta, margin: 0, color: 'var(--color-exp-text)' }}>{holdingError}</p>}
+                        {holdingTotal > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                                {holdingGap && (
+                                    <p style={{ ...type.meta, margin: 0 }}>
+                                        Your amount is {fmtUnit(Math.abs(holdingGap))} {holdingGap > 0 ? 'more' : 'less'} than units × price. We&apos;ll record the cost as {fmtUnit(Number(form.amount) / Number(form.investment.units))} a unit, fees included.
+                                    </p>
+                                )}
+                                <TextAction onClick={() => setForm(prev => ({ ...prev, amount: holdingTotal.toFixed(2) }))}>
+                                    Use units × price (₹{holdingTotal.toFixed(2)}) as amount
                                 </TextAction>
                             </div>
                         )}
                     </div>
+                )}
+
+                {isIncome && selectedCat?.is_investment_category && !isEditing && (
+                    <p style={{ ...type.meta, margin: 0, padding: 'var(--space-3)', background: 'var(--glass-fill-1)', borderRadius: 'var(--radius-md)' }}>
+                        Money coming in under Investments counts as taken out of your investments, not as income. For dividends or interest, use Other.
+                    </p>
                 )}
 
                 {/* ── Paid with (expenses); income shows just its account line ── */}

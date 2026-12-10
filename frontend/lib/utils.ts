@@ -3,6 +3,11 @@ export function fmt(n: number, currency = 'INR'): string {
     return formatCurrency(Math.round(n), currency);
 }
 
+/** A unit price or small rupee amount: up to 4 decimals, trailing zeros trimmed (₹45.6789, ₹100). */
+export function fmtUnit(n: number): string {
+    return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 4 })}`;
+}
+
 // Mirrors backend/src/utils/savingsRate.js's isNonSavingsExpense/isRealIncome --
 // keep both definitions in sync. An expense only counts as "real spending" when
 // it's not investing, not a goal contribution, and not an internal transfer;

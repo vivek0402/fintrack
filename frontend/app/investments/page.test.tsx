@@ -215,3 +215,89 @@ describe('sell or withdraw', () => {
 function byDateToday() {
     return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
+
+describe('wording and notices', () => {
+    it('calls the page stat "Cost of what you hold"', async () => {
+        render();
+        await screen.findByText('Reliance');
+        expect(screen.getByText('Cost of what you hold')).toBeTruthy();
+        expect(screen.queryByText('Invested', { selector: 'p, span, div' })).toBeNull();
+    });
+
+    it('shows unit prices to 4 decimals without trailing zeros, and totals whole', async () => {
+        mocked(investmentAPI.getAll).mockResolvedValue({ data: { investments: [{ ...holding, purchase_price_per_unit: '45.6789', current_nav_or_price: '100.0000' }] } });
+        render();
+        await screen.findByText('Reliance');
+        expect(screen.getByText('10 units · bought at ₹45.6789')).toBeTruthy();
+        expect(screen.getByText('Price ₹100')).toBeTruthy();
+    });
+
+    it('uses "e.g." placeholders so examples do not look like values', async () => {
+        await openAdd();
+        expect(byId('inv-units').placeholder).toBe('e.g. 10');
+        expect(byId('inv-buy').placeholder).toBe('e.g. 100');
+        expect(byId('inv-now').placeholder).toBe('e.g. 120');
+        expect(byId('inv-buy').step).toBe('any');
+    });
+
+    it('says an add went into the existing holding', async () => {
+        mocked(investmentAPI.create).mockResolvedValue({ data: { investment: holding, is_new_holding: false } });
+        await openAdd();
+        fillAdd();
+        submitAdd();
+        expect(await screen.findByText('Added to your existing TCS holding')).toBeTruthy();
+    });
+
+    it('keeps the plain "Investment added" for a new holding', async () => {
+        mocked(investmentAPI.create).mockResolvedValue({ data: { investment: holding, is_new_holding: true } });
+        await openAdd();
+        fillAdd();
+        submitAdd();
+        expect(await screen.findByText('Investment added')).toBeTruthy();
+    });
+
+    it("shows the server's plain refusal when adding", async () => {
+        mocked(investmentAPI.create).mockRejectedValue({ response: { status: 400, data: { error: 'That amount is too large.' } } });
+        await openAdd();
+        fillAdd();
+        submitAdd();
+        expect(await screen.findByText('That amount is too large.')).toBeTruthy();
+    });
+
+    it("shows the server's plain refusal when selling before the purchase date", async () => {
+        mocked(investmentAPI.sell).mockRejectedValue({ response: { status: 400, data: { error: 'You cannot sell before you bought it.' } } });
+        await openSell();
+        type('sell-units', '1');
+        submitSell();
+        expect(await screen.findByText('You cannot sell before you bought it.')).toBeTruthy();
+    });
+
+    it('tells you bank payments stay and to undo a purchase from Transactions', async () => {
+        render();
+        fireEvent.click(await screen.findByText('Reliance'));
+        fireEvent.click(screen.getByText('Delete this holding'));
+        expect(screen.getByText(/Your bank payments and transactions stay\. To undo a purchase, delete it from Transactions instead\./)).toBeTruthy();
+    });
+
+    async function deleteHolding(keptTransactions: number) {
+        mocked(investmentAPI.delete).mockResolvedValue({ data: { message: 'Deleted', keptTransactions } });
+        render();
+        fireEvent.click(await screen.findByText('Reliance'));
+        fireEvent.click(screen.getByText('Delete this holding'));
+        vi.useFakeTimers({ toFake: ['setTimeout'] });
+        fireEvent.click(screen.getByText('Delete holding'));
+        await vi.advanceTimersByTimeAsync(4100);
+        vi.useRealTimers();
+    }
+
+    it('says how many transactions were kept', async () => {
+        await deleteHolding(3);
+        expect(await screen.findByText('Holding deleted. Its 3 transactions are still in Transactions.')).toBeTruthy();
+    });
+
+    it('stays quiet about transactions when none were kept', async () => {
+        await deleteHolding(0);
+        await waitFor(() => expect(investmentAPI.delete).toHaveBeenCalled());
+        expect(screen.queryByText(/are still in Transactions/)).toBeNull();
+    });
+});

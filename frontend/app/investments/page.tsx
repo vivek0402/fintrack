@@ -16,7 +16,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { toast } from '@/store/toastStore';
 import { Investment, InvestmentSummary, INVESTMENT_TYPES, GROUP_LABELS } from '@/types/investments';
-import { fmt } from '@/lib/utils';
+import { fmt, fmtUnit } from '@/lib/utils';
 import { type, truncate } from '@/lib/typography';
 import { groupHoldings, largestHolding, liveCount, signedMoney, signedPct, gainText, updatedLabel } from '@/lib/investments';
 import { useQueryClient } from '@tanstack/react-query';
@@ -188,13 +188,13 @@ export default function InvestmentsPage() {
                 account_label: form.account_label.trim() || undefined,
                 paid_from_account_id: paidFrom ?? undefined,
             };
-            await investmentAPI.create(payload);
+            const res = await investmentAPI.create(payload);
             if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
             setShowAdd(false);
             setForm(emptyForm());
             setPaidFrom(null);
             setFormErrors({});
-            toast.success('Investment added');
+            toast.success(res.data?.is_new_holding === false ? `Added to your existing ${payload.name} holding` : 'Investment added');
             fetchData();
         } catch (err: any) {
             toast.error(err.response?.data?.error || 'Failed to add investment.');
@@ -207,7 +207,7 @@ export default function InvestmentsPage() {
 
     const openInvestment = (inv: Investment) => {
         setActiveInvestment(inv);
-        setPriceValue(String(inv.current_nav_or_price));
+        setPriceValue(String(Number(inv.current_nav_or_price)));
         setPriceError('');
         setConfirmDelete(false);
         setSellForm(null);
@@ -307,7 +307,9 @@ export default function InvestmentsPage() {
         setTimeout(async () => {
             if (cancelled) return;
             try {
-                await investmentAPI.delete(id);
+                const res = await investmentAPI.delete(id);
+                const kept = Number(res.data?.keptTransactions) || 0;
+                if (kept > 0) toast.success(`Holding deleted. Its ${kept} transaction${kept === 1 ? ' is' : 's are'} still in Transactions.`);
                 if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
                 // Out of the cache before un-hiding, so the row never flashes back.
                 queryClient.setQueryData<{ investments: Investment[]; summary: InvestmentSummary }>(['investments', user?.id],
@@ -358,7 +360,7 @@ export default function InvestmentsPage() {
     const renderHolding = (inv: Investment) => {
         const open = () => openInvestment(inv);
         const gainColor = inv.unrealized_gain >= 0 ? 'var(--color-inc-text)' : 'var(--color-exp-text)';
-        const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} units`, `bought at ${fmt(inv.purchase_price_per_unit)}`].filter(Boolean).join(' · ');
+        const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} units`, `bought at ${fmtUnit(Number(inv.purchase_price_per_unit))}`].filter(Boolean).join(' · ');
         const updated = inv.price_source === 'mfapi' ? updatedLabel(inv.last_price_updated_at, now) : null;
         return (
             <div key={inv.id} role="button" tabIndex={0} className="pressable" onClick={open} onKeyDown={onKeyActivate(open)} style={rowSt}>
@@ -366,7 +368,7 @@ export default function InvestmentsPage() {
                     <p style={{ ...type.bodyStrong, ...truncate, margin: 0 }}>{inv.name}</p>
                     <p style={{ ...type.numSmall, ...truncate, margin: 0 }}>{meta1}</p>
                     <p style={{ ...type.numSmall, ...truncate, margin: 0 }}>
-                        Price {fmt(inv.current_nav_or_price)}
+                        Price {fmtUnit(Number(inv.current_nav_or_price))}
                         {inv.price_source === 'mfapi' && (
                             <>
                                 {' · '}
@@ -434,7 +436,7 @@ export default function InvestmentsPage() {
                                     <span style={type.body}> on what you put in</span>
                                 </p>
                                 <div className="dash-stats">
-                                    <Stat className="dash-stat" label="Invested" value={fmt(summary.total_invested)}
+                                    <Stat className="dash-stat" label="Cost of what you hold" value={fmt(summary.total_invested)}
                                         sub={`Across ${allGroups.length} asset type${allGroups.length !== 1 ? 's' : ''}`} />
                                     <Stat className="dash-stat" label="Unrealised gain" value={signedMoney(summary.total_unrealized_gain)}
                                         sub={signedPct(summary.total_unrealized_gain, summary.total_unrealized_gain_pct)}
@@ -535,7 +537,7 @@ export default function InvestmentsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>
                             <label htmlFor="inv-units" style={labelSt}>Units</label>
-                            <input id="inv-units" type="number" min="0" step="any" style={inputSt} value={form.units} onChange={e => handleFieldChange('units', e.target.value)} onBlur={() => handleFieldBlur('units')} placeholder="10" />
+                            <input id="inv-units" type="number" min="0" step="any" style={inputSt} value={form.units} onChange={e => handleFieldChange('units', e.target.value)} onBlur={() => handleFieldBlur('units')} placeholder="e.g. 10" />
                             {formErrors.units && <p style={errSt}>{formErrors.units}</p>}
                         </div>
                         <div>
@@ -553,12 +555,12 @@ export default function InvestmentsPage() {
                                     setFormErrors(prev => (prev.purchase_price_per_unit ? { ...prev, purchase_price_per_unit: validateField('purchase_price_per_unit', value) } : prev));
                                 }}
                                 onBlur={() => handleFieldBlur('purchase_price_per_unit')}
-                                placeholder="100" />
+                                placeholder="e.g. 100" />
                             {formErrors.purchase_price_per_unit && <p style={errSt}>{formErrors.purchase_price_per_unit}</p>}
                         </div>
                         <div>
                             <label htmlFor="inv-now" style={labelSt}>Current NAV or price</label>
-                            <input id="inv-now" type="number" min="0" step="any" style={inputSt} value={form.current_nav_or_price} onChange={e => handleFieldChange('current_nav_or_price', e.target.value)} onBlur={() => handleFieldBlur('current_nav_or_price')} placeholder="120" />
+                            <input id="inv-now" type="number" min="0" step="any" style={inputSt} value={form.current_nav_or_price} onChange={e => handleFieldChange('current_nav_or_price', e.target.value)} onBlur={() => handleFieldBlur('current_nav_or_price')} placeholder="e.g. 120" />
                             {formErrors.current_nav_or_price && <p style={errSt}>{formErrors.current_nav_or_price}</p>}
                         </div>
                     </div>
@@ -634,7 +636,7 @@ export default function InvestmentsPage() {
                     <TextAction onClick={openSell}>Sell or withdraw</TextAction>
                     {confirmDelete ? (
                         <div style={{ ...inset, alignSelf: 'stretch' }}>
-                            <span style={{ ...type.meta, flex: '1 1 160px', color: 'var(--text-primary)' }}>Delete this holding?</span>
+                            <span style={{ ...type.meta, flex: '1 1 160px', color: 'var(--text-primary)' }}>Delete this holding? Your bank payments and transactions stay. To undo a purchase, delete it from Transactions instead.</span>
                             <span style={{ display: 'flex', gap: 'var(--space-3)' }}>
                                 <TextAction tone="danger" onClick={handleDelete}>Delete holding</TextAction>
                                 <TextAction quiet onClick={() => setConfirmDelete(false)}>Keep it</TextAction>

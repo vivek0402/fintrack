@@ -632,6 +632,84 @@ describe('investment entries', () => {
         await waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.closest('form')?.textContent).toContain('Investments'));
         expect(screen.queryByText('Track it as an investment')).toBeNull();
     });
+
+    it('says income under Investments counts as taken out, and points to Other for dividends', async () => {
+        invalidateCategories();
+        vi.mocked(categoriesAPI.getAll).mockResolvedValueOnce(investments as never);
+        open({ prefill: { type: 'income', category: 'Investments' } });
+        expect(await screen.findByText(/counts as taken out of your investments, not as income/)).toBeTruthy();
+        expect(screen.getByText(/For dividends or interest, use Other\./)).toBeTruthy();
+    });
+
+    async function openBuy() {
+        invalidateCategories();
+        vi.mocked(categoriesAPI.getAll).mockResolvedValueOnce(investments as never);
+        open({ prefill: { type: 'expense', category: 'Investments' } });
+        await screen.findByText('Track it as an investment');
+        const typeSelect = Array.from(document.querySelectorAll('select')).find(el => el.value === 'mutual_fund')!;
+        fireEvent.change(typeSelect, { target: { value: 'stock' } });
+        fireEvent.change(screen.getByPlaceholderText('e.g. Reliance, SBI FD…'), { target: { value: 'Reliance' } });
+    }
+    // With holding fields open there are three spinbuttons; the amount is first.
+    const amt = () => screen.getAllByRole('spinbutton')[0];
+    const fill = (amount: string) => {
+        fireEvent.change(amt(), { target: { value: amount } });
+        fireEvent.change(document.querySelector<HTMLInputElement>('input[type="text"]')!, { target: { value: 'SIP' } });
+    };
+    const send = () => fireEvent.submit(amt().closest('form')!);
+    const unitsPrice = (u: string, p: string) => {
+        fireEvent.change(screen.getByPlaceholderText('Units'), { target: { value: u } });
+        fireEvent.change(screen.getByPlaceholderText('Price / unit'), { target: { value: p } });
+    };
+
+    it('explains what is lost without holding details', async () => {
+        await openBuy();
+        expect(screen.getByText("Without these, it won't show in Investments or your net worth. It is only left out of your spending.")).toBeTruthy();
+    });
+
+    it('blocks a half-filled holding with a plain message and saves nothing', async () => {
+        await openBuy();
+        fill('1000');
+        unitsPrice('4', '');
+        send();
+        expect(await screen.findByText('Fill in the name, units and price, or clear them to save without tracking it.')).toBeTruthy();
+        expect(transactionsAPI.create).not.toHaveBeenCalled();
+    });
+
+    it('still saves with the holding section left empty', async () => {
+        invalidateCategories();
+        vi.mocked(categoriesAPI.getAll).mockResolvedValueOnce(investments as never);
+        open({ prefill: { type: 'expense', category: 'Investments' } });
+        await screen.findByText('Track it as an investment');
+        fill('1000');
+        send();
+        await waitFor(() => expect(transactionsAPI.create).toHaveBeenCalled());
+    });
+
+    it('says what cost it will record when the amount differs from units x price', async () => {
+        await openBuy();
+        fill('1010');
+        unitsPrice('4', '250');
+        expect(screen.getByText("Your amount is ₹10 more than units × price. We'll record the cost as ₹252.5 a unit, fees included.")).toBeTruthy();
+        fireEvent.change(amt(), { target: { value: '990' } });
+        expect(screen.getByText("Your amount is ₹10 less than units × price. We'll record the cost as ₹247.5 a unit, fees included.")).toBeTruthy();
+    });
+
+    it('stays quiet when the amount matches within 50 paise', async () => {
+        await openBuy();
+        fill('1000.40');
+        unitsPrice('4', '250');
+        expect(screen.queryByText(/units × price\. We'll record/)).toBeNull();
+    });
+
+    it("shows the server's plain refusal", async () => {
+        await openBuy();
+        fill('1000');
+        unitsPrice('4', '250');
+        vi.mocked(transactionsAPI.create).mockRejectedValueOnce({ response: { data: { error: 'That amount is too large.' } } });
+        send();
+        expect(await screen.findByText('That amount is too large.')).toBeTruthy();
+    });
 });
 
 describe('entry dated before the bank balance date', () => {
