@@ -137,6 +137,22 @@ async function openSell() {
 }
 const submitSell = () => fireEvent.submit(byId('sell-form'));
 
+describe('editing the ticker', () => {
+    const open = async () => { render(); fireEvent.click(await screen.findByText('Reliance')); };
+
+    it('sends the new ticker with the price, and only when it changed', async () => {
+        mocked(investmentAPI.update).mockResolvedValue({ data: {} });
+        await open();
+        fireEvent.submit(byId('update-price-form'));
+        await waitFor(() => expect(investmentAPI.update).toHaveBeenCalledWith('inv-1', { current_nav_or_price: 120 }));
+
+        await open();
+        type('inv-edit-ticker', ' RELIANCE ');
+        fireEvent.submit(byId('update-price-form'));
+        await waitFor(() => expect(investmentAPI.update).toHaveBeenLastCalledWith('inv-1', { current_nav_or_price: 120, ticker_or_folio: 'RELIANCE' }));
+    });
+});
+
 describe('sell or withdraw', () => {
     it('sits above "Delete this holding" in the price dialog', async () => {
         render();

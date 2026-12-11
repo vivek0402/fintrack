@@ -192,13 +192,15 @@ router.patch('/:id', async (req, res) => {
         if (existing.rows[0].user_id !== req.user.id)
             return res.status(403).json({ error: 'Forbidden.' });
 
-        const { current_nav_or_price, units, name, account_label, notes } = req.body;
+        const { current_nav_or_price, units, name, account_label, notes, ticker_or_folio } = req.body;
         if (current_nav_or_price !== undefined && !isNonNegativeNumber(current_nav_or_price))
             return res.status(400).json({ error: 'current_nav_or_price must be 0 or greater.' });
         if (units !== undefined && (!isPositiveNumber(units) || !(roundUnits(units) > 0)))
             return res.status(400).json({ error: 'units must be greater than 0.' });
         if (name !== undefined && name !== null && (typeof name !== 'string' || !name.trim()))
             return res.status(400).json({ error: 'name can\'t be blank.' });
+        if (ticker_or_folio !== undefined && ticker_or_folio !== null && typeof ticker_or_folio !== 'string')
+            return res.status(400).json({ error: 'ticker_or_folio must be text.' });
         if (holdingTooLarge(units ?? existing.rows[0].units ?? 0, current_nav_or_price ?? 0))
             return res.status(400).json({ error: TOO_LARGE });
 
@@ -209,9 +211,13 @@ router.patch('/:id', async (req, res) => {
                name = COALESCE($3, name),
                account_label = COALESCE($4, account_label),
                notes = COALESCE($5, notes),
+               -- A blank ticker clears it. A changed one drops the old symbol's price stamp so the next refresh reprices it.
+               ticker_or_folio = CASE WHEN $8::boolean THEN NULLIF(TRIM($9), '') ELSE ticker_or_folio END,
+               last_price_updated_at = CASE WHEN $8::boolean AND NULLIF(TRIM($9), '') IS DISTINCT FROM ticker_or_folio THEN NULL ELSE last_price_updated_at END,
                updated_at = NOW()
              WHERE id = $6 AND user_id = $7 RETURNING *`,
-            [current_nav_or_price, units, typeof name === 'string' ? name.trim() : name, account_label, notes, req.params.id, req.user.id]
+            [current_nav_or_price, units, typeof name === 'string' ? name.trim() : name, account_label, notes, req.params.id, req.user.id,
+             ticker_or_folio !== undefined, typeof ticker_or_folio === 'string' ? ticker_or_folio : null]
         );
 
         // Units set by hand are no longer what the buys and sales add up to, so

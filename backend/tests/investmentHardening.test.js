@@ -375,4 +375,17 @@ describe('review follow-ups', () => {
         expect(adopt).toHaveLength(1);
         expect(adopt[0][1]).toEqual(['user-123', '12345', 'Axis Bluechip']);
     });
+
+    test('PATCH ticker: passed through trimmed by SQL; a non-text ticker is a 400', async () => {
+        pool.query.mockResolvedValue({ rows: [{ id: 'inv-1', user_id: 'user-123', units: '5', name: 'X', purchase_price_per_unit: '1', current_nav_or_price: '1' }] });
+        let res = await request(buildApp()).patch('/api/investments/inv-1').send({ ticker_or_folio: ' btc ' });
+        expect(res.status).toBe(200);
+        const params = pool.query.mock.calls[1][1];
+        expect(params.slice(-2)).toEqual([true, ' btc ']);
+        res = await request(buildApp()).patch('/api/investments/inv-1').send({ ticker_or_folio: 5 });
+        expect(res.status).toBe(400);
+        pool.query.mockClear();
+        await request(buildApp()).patch('/api/investments/inv-1').send({ current_nav_or_price: 2 });
+        expect(pool.query.mock.calls[1][1].slice(-2)).toEqual([false, null]);
+    });
 });

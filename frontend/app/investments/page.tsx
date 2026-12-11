@@ -97,6 +97,7 @@ export default function InvestmentsPage() {
 
     const [activeInvestment, setActiveInvestment] = useState<Investment | null>(null);
     const [priceValue, setPriceValue] = useState('');
+    const [tickerValue, setTickerValue] = useState('');
     const [priceError, setPriceError] = useState('');
     const [priceLoading, setPriceLoading] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -213,6 +214,7 @@ export default function InvestmentsPage() {
     const openInvestment = (inv: Investment) => {
         setActiveInvestment(inv);
         setPriceValue(String(Number(inv.current_nav_or_price)));
+        setTickerValue(inv.ticker_or_folio || '');
         setPriceError('');
         setConfirmDelete(false);
         setSellForm(null);
@@ -281,10 +283,13 @@ export default function InvestmentsPage() {
         if (!activeInvestment) return;
         setPriceLoading(true);
         try {
-            await investmentAPI.update(activeInvestment.id, { current_nav_or_price: value });
+            const tickerChanged = tickerValue.trim() !== (activeInvestment.ticker_or_folio || '');
+            await investmentAPI.update(activeInvestment.id, { current_nav_or_price: value, ...(tickerChanged ? { ticker_or_folio: tickerValue.trim() } : {}) });
             if (user) { localStorage.removeItem(`investments-cache-${user.id}`); localStorage.removeItem(`investment-ratio-cache-${user.id}`); }
             setActiveInvestment(null);
-            toast.success('Price updated');
+            toast.success('Saved');
+            // A new ticker is priced straight away.
+            if (tickerChanged) marketDataAPI.refreshPrices().then(() => fetchData()).catch(() => {});
             fetchData();
         } catch (err: any) {
             setPriceError(err.response?.data?.error || 'Failed to update price.');
@@ -601,7 +606,7 @@ export default function InvestmentsPage() {
                         <Button type="button" variant="secondary" onClick={closeHolding}>Cancel</Button>
                         {sellForm
                             ? <Button key="sell" type="submit" form="sell-form" isLoading={sellLoading}>{sellUnits > 0 ? `Sell ${sellUnits} ${sellUnits === 1 ? uw.unit : uw.units}` : `Sell ${uw.units}`}</Button>
-                            : <Button key="price" type="submit" form="update-price-form" isLoading={priceLoading}>Save price</Button>}
+                            : <Button key="price" type="submit" form="update-price-form" isLoading={priceLoading}>Save</Button>}
                     </div>
                 }
             >
@@ -641,6 +646,14 @@ export default function InvestmentsPage() {
                         <label htmlFor="inv-price" style={labelSt}>Current NAV or price</label>
                         <input id="inv-price" type="number" min="0" step="any" style={inputSt} value={priceValue} onChange={e => setPriceValue(e.target.value)} autoFocus />
                         {priceError && <p style={errSt}>{priceError}</p>}
+                    </div>
+                    <div>
+                        <label htmlFor="inv-edit-ticker" style={labelSt}>Ticker or folio</label>
+                        <input id="inv-edit-ticker" style={inputSt} value={tickerValue} onChange={e => setTickerValue(e.target.value)}
+                            placeholder={activeInvestment?.type === 'crypto' ? 'e.g. BTC' : 'e.g. RELIANCE'} />
+                        {(activeInvestment?.type === 'stock' || activeInvestment?.type === 'crypto') && (
+                            <p style={{ ...type.meta, margin: '4px 0 0' }}>Set this and the price updates by itself.</p>
+                        )}
                     </div>
                 </form>
 
