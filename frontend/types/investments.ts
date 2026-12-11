@@ -15,7 +15,7 @@ export interface Investment {
     unrealized_gain_pct: number;
     scheme_code?: string;
     last_price_updated_at?: string | null;
-    price_source: 'manual' | 'mfapi';
+    price_source: 'manual' | 'mfapi' | 'yahoo' | 'coingecko';
 }
 
 export interface MfSearchResult {

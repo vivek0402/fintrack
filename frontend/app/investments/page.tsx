@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Briefcase } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
-import { investmentAPI, CreateInvestmentPayload } from '@/lib/api';
+import { investmentAPI, marketDataAPI, CreateInvestmentPayload } from '@/lib/api';
 import { chipStyle, chipRow } from '@/lib/chipStyle';
 import { Card } from '@/components/ui/Card';
 import { CardHeader, TextAction, Rows, Stat } from '@/components/ui/CardParts';
@@ -115,6 +115,11 @@ export default function InvestmentsPage() {
     const [pendingDelete, setPendingDelete] = useState<Set<string>>(new Set());
 
     useEffect(() => { loadFromStorage(); }, []);
+    // Reprice stocks and crypto when the page opens; the server skips anything priced in the last 2 minutes.
+    useEffect(() => {
+        if (!user) return;
+        marketDataAPI.refreshPrices().then(r => { if (r.data?.updated) queryClient.invalidateQueries({ queryKey: ['investments'] }); }).catch(() => {});
+    }, [user?.id]);
     useEffect(() => { if (!isLoading && !user) router.push('/login'); }, [user, isLoading]);
 
     // Holdings feed net worth, the dashboard's allocation widgets and the
@@ -362,7 +367,7 @@ export default function InvestmentsPage() {
         const open = () => openInvestment(inv);
         const gainColor = inv.unrealized_gain >= 0 ? 'var(--color-inc-text)' : 'var(--color-exp-text)';
         const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} ${unitWord(inv.type).units}`, `bought at ${fmtUnit(Number(inv.purchase_price_per_unit))}`].filter(Boolean).join(' · ');
-        const updated = inv.price_source === 'mfapi' ? updatedLabel(inv.last_price_updated_at, now) : null;
+        const updated = inv.price_source !== 'manual' ? updatedLabel(inv.last_price_updated_at, now) : null;
         return (
             <div key={inv.id} role="button" tabIndex={0} className="pressable" onClick={open} onKeyDown={onKeyActivate(open)} style={rowSt}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -370,7 +375,7 @@ export default function InvestmentsPage() {
                     <p style={{ ...type.numSmall, ...truncate, margin: 0 }}>{meta1}</p>
                     <p style={{ ...type.numSmall, ...truncate, margin: 0 }}>
                         Price {fmtUnit(Number(inv.current_nav_or_price))}
-                        {inv.price_source === 'mfapi' && (
+                        {inv.price_source !== 'manual' && (
                             <>
                                 {' · '}
                                 <span style={{ color: 'var(--color-inc-text)' }}>Live price</span>
@@ -534,6 +539,11 @@ export default function InvestmentsPage() {
                     <div>
                         <label htmlFor="inv-ticker" style={labelSt}>Ticker or folio (optional)</label>
                         <input id="inv-ticker" style={inputSt} value={form.ticker_or_folio} onChange={e => setForm({ ...form, ticker_or_folio: e.target.value })} placeholder="e.g. RELIANCE, 123456789" />
+                        {(form.type === 'stock' || form.type === 'crypto') && (
+                            <p style={{ ...type.meta, margin: '4px 0 0' }}>
+                                {form.type === 'stock' ? 'Add the NSE symbol (like RELIANCE) and the price updates by itself.' : 'Add the coin symbol (like BTC) and the price updates by itself.'}
+                            </p>
+                        )}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>

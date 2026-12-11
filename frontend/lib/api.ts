@@ -209,6 +209,7 @@ export const investmentAPI = {
 export const marketDataAPI = {
     searchMutualFunds: (q: string) => api.get('/api/market-data/mf/search', { params: { q } }),
     getLatestNav: (schemeCode: string) => api.get(`/api/market-data/mf/${schemeCode}/nav`),
+    refreshPrices: () => api.post<{ updated: number }>('/api/market-data/refresh-prices'),
 };
 
 export const profileAPI = {

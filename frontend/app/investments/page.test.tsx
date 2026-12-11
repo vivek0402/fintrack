@@ -15,6 +15,7 @@ vi.mock('@/hooks/useWindowSize', () => ({ useIsMobile: () => false }));
 vi.mock('@/lib/api', () => ({
     investmentAPI: { getAll: vi.fn(), getSummary: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), sell: vi.fn() },
     accountsAPI: { getAll: vi.fn() },
+    marketDataAPI: { refreshPrices: vi.fn(() => Promise.resolve({ data: { updated: 0 } })) },
 }));
 
 const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;

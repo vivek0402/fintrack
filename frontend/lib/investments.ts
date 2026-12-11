@@ -48,7 +48,7 @@ export function largestHolding(investments: Investment[]): { name: string; value
 }
 
 export function liveCount(investments: Investment[]): number {
-    return investments.filter(i => i.price_source === 'mfapi').length;
+    return investments.filter(i => i.price_source !== 'manual').length;
 }
 
 /** +₹46,721 or −₹3,200 (Unicode minus), whole rupees. */

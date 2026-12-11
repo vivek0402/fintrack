@@ -32,6 +32,7 @@ process.on('unhandledRejection', (reason) => {
 
 const pool = require('./db/pool');
 const { getLatestNav } = require('./utils/marketData');
+const { refreshLivePrices, isMarketHoursIST } = require('./utils/livePrices');
 const { nonSpendingExclusionSQL } = require('./utils/savingsRate');
 const { notifyOnce } = require('./utils/fcm');
 const { ROUTES } = require('./utils/ai');
@@ -1037,6 +1038,17 @@ cron.schedule('30 21 * * *', runExclusive(pool, 'mf-nav-refresh', async () => {
         console.log(`[Cron] NAV refresh complete: ${updated} rows updated across schemes, ${failed} scheme lookups failed.`);
     } catch (err) {
         console.error('[Cron] NAV refresh job failed:', err.message);
+    }
+}), { timezone: 'Asia/Kolkata' });
+
+// ─── Cron: live stock and crypto prices — every 15 minutes ─────────────────────
+// Crypto trades all day; stocks only while the Indian market is open.
+cron.schedule('*/15 * * * *', runExclusive(pool, 'live-prices', async () => {
+    try {
+        const { updated } = await refreshLivePrices(pool, { stocks: isMarketHoursIST() });
+        if (updated) console.log(`[Cron] Live prices: ${updated} holdings repriced.`);
+    } catch (err) {
+        console.error('[Cron] Live price refresh failed:', err.message);
     }
 }), { timezone: 'Asia/Kolkata' });
 
