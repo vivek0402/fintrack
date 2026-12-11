@@ -108,7 +108,9 @@ describe('unitWord', () => {
     it('gold is counted in grams, everything else in units', () => {
         expect(unitWord('gold').units).toBe('grams');
         expect(unitWord('gold').unit).toBe('gram');
-        expect(unitWord('stock').Units).toBe('Units');
+        expect(unitWord('stock').Units).toBe('Shares');
+        expect(unitWord('crypto').unit).toBe('coin');
+        expect(unitWord('mutual_fund').Units).toBe('Units');
         expect(unitWord(undefined).unit).toBe('unit');
     });
 });

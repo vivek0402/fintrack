@@ -601,6 +601,7 @@ export default function InvestmentsPage() {
                             <label htmlFor="sell-units" style={labelSt}>{uw.Units} to sell (you have {held})</label>
                             <input id="sell-units" type="number" min="0" step="any" style={inputSt} value={sellForm.units} onChange={e => setSellField('units', e.target.value)} autoFocus />
                             {sellErrors.units && <p style={errSt}>{sellErrors.units}</p>}
+                            <TextAction onClick={() => setSellField('units', String(held))}>Sell all {held} {uw.units}</TextAction>
                         </div>
                         <div>
                             <label htmlFor="sell-price" style={labelSt}>Price per {uw.unit}</label>

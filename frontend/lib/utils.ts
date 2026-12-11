@@ -3,11 +3,12 @@ export function fmt(n: number, currency = 'INR'): string {
     return formatCurrency(Math.round(n), currency);
 }
 
-/** Gold is held and priced by the gram; everything else by the unit. */
+const UNIT_NAMES: Record<string, string> = { gold: 'gram', stock: 'share', crypto: 'coin' };
+
+/** What a holding is counted in: grams of gold, shares, coins; units for funds and the rest. */
 export function unitWord(type?: string) {
-    return type === 'gold'
-        ? { unit: 'gram', units: 'grams', Units: 'Grams' }
-        : { unit: 'unit', units: 'units', Units: 'Units' };
+    const unit = (type && UNIT_NAMES[type]) || 'unit';
+    return { unit, units: `${unit}s`, Units: `${unit[0].toUpperCase()}${unit.slice(1)}s` };
 }
 
 /** A unit price or small rupee amount: up to 4 decimals, trailing zeros trimmed (₹45.6789, ₹100). */

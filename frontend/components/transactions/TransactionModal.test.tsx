@@ -658,8 +658,8 @@ describe('investment entries', () => {
     };
     const send = () => fireEvent.submit(amt().closest('form')!);
     const unitsPrice = (u: string, p: string) => {
-        fireEvent.change(screen.getByPlaceholderText('Units'), { target: { value: u } });
-        fireEvent.change(screen.getByPlaceholderText('Price / unit'), { target: { value: p } });
+        fireEvent.change(screen.getByPlaceholderText('Shares'), { target: { value: u } });
+        fireEvent.change(screen.getByPlaceholderText('Price / share'), { target: { value: p } });
     };
 
     it('explains what is lost without holding details', async () => {
@@ -690,16 +690,16 @@ describe('investment entries', () => {
         await openBuy();
         fill('1010');
         unitsPrice('4', '250');
-        expect(screen.getByText("Your amount is ₹10 more than units × price. We'll record the cost as ₹252.5 a unit, fees included.")).toBeTruthy();
+        expect(screen.getByText("Your amount is ₹10 more than shares × price. We'll record the cost as ₹252.5 a share, fees included.")).toBeTruthy();
         fireEvent.change(amt(), { target: { value: '990' } });
-        expect(screen.getByText("Your amount is ₹10 less than units × price. We'll record the cost as ₹247.5 a unit, fees included.")).toBeTruthy();
+        expect(screen.getByText("Your amount is ₹10 less than shares × price. We'll record the cost as ₹247.5 a share, fees included.")).toBeTruthy();
     });
 
     it('stays quiet when the amount matches within 50 paise', async () => {
         await openBuy();
         fill('1000.40');
         unitsPrice('4', '250');
-        expect(screen.queryByText(/units × price\. We'll record/)).toBeNull();
+        expect(screen.queryByText(/shares × price\. We'll record/)).toBeNull();
     });
 
     it('does not print a stray 0 when the amount matches', async () => {

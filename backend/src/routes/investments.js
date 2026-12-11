@@ -16,14 +16,17 @@ async function ownsBankAccount(userId, id) {
     return rows.length > 0;
 }
 
+// What a holding is counted in, for messages (the app shows the same words).
+const UNIT_NAMES = { gold: 'gram', stock: 'share', crypto: 'coin' };
+
 function withComputedFields(row) {
     const units = parseFloat(row.units);
     const purchasePrice = parseFloat(row.purchase_price_per_unit);
     const currentPrice = parseFloat(row.current_nav_or_price);
 
-    const current_value = units * currentPrice;
-    const total_invested = units * purchasePrice;
-    const unrealized_gain = current_value - total_invested;
+    const current_value = round2(units * currentPrice);
+    const total_invested = round2(units * purchasePrice);
+    const unrealized_gain = round2(current_value - total_invested);
     const unrealized_gain_pct = total_invested > 0
         ? parseFloat(((unrealized_gain / total_invested) * 100).toFixed(2))
         : 0;
@@ -293,7 +296,7 @@ router.post('/:id/sell', async (req, res) => {
             }
             if (soldUnits > Number(held.units)) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ error: `You only hold ${Number(held.units)} ${held.type === 'gold' ? 'grams' : 'units'}.`, code: 'INSUFFICIENT_UNITS' });
+                return res.status(400).json({ error: `You only hold ${Number(held.units)} ${UNIT_NAMES[held.type] || 'unit'}s.`, code: 'INSUFFICIENT_UNITS' });
             }
             holding = (await client.query(
                 'UPDATE investments SET units = units - $1, updated_at = NOW() WHERE id = $2 RETURNING *',

@@ -23,7 +23,7 @@ const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
 const banks = [{ id: 2, name: 'ICICI', is_default: false }, { id: 1, name: 'HDFC', is_default: true }];
 
 const holding = {
-    id: 'inv-1', type: 'stock', name: 'Reliance', units: '10.000000', purchase_price_per_unit: '100.00',
+    id: 'inv-1', type: 'mutual_fund', name: 'Reliance', units: '10.000000', purchase_price_per_unit: '100.00',
     current_nav_or_price: '120.00', purchase_date: '2026-01-01', current_value: 1200, total_invested: 1000,
     unrealized_gain: 200, unrealized_gain_pct: 20, price_source: 'manual',
 };
@@ -153,6 +153,13 @@ describe('sell or withdraw', () => {
         expect(screen.getByRole('button', { name: 'Today' }).getAttribute('aria-pressed')).toBe('true');
         expect(chipLabels('sell-to-label')).toEqual(['Into HDFC', 'Into ICICI', 'Not into a bank']);
         expect(chip('Into HDFC').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('Sell all fills in everything held', async () => {
+        await openSell();
+        fireEvent.click(screen.getByText('Sell all 10 units'));
+        expect((byId('sell-units') as HTMLInputElement).value).toBe('10');
+        expect(screen.getByText('Sell 10 units')).toBeTruthy();
     });
 
     it('sells into the bank, then closes and says so', async () => {
