@@ -16,7 +16,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { toast } from '@/store/toastStore';
 import { Investment, InvestmentSummary, INVESTMENT_TYPES, GROUP_LABELS } from '@/types/investments';
-import { fmt, fmtUnit } from '@/lib/utils';
+import { fmt, fmtUnit, unitWord } from '@/lib/utils';
 import { type, truncate } from '@/lib/typography';
 import { groupHoldings, largestHolding, liveCount, signedMoney, signedPct, gainText, updatedLabel } from '@/lib/investments';
 import { useQueryClient } from '@tanstack/react-query';
@@ -129,7 +129,7 @@ export default function InvestmentsPage() {
                 return value.trim() ? '' : 'Name is required.';
             case 'units': {
                 const units = parseFloat(value);
-                return !Number.isFinite(units) || units <= 0 ? 'Units must be greater than 0.' : '';
+                return !Number.isFinite(units) || units <= 0 ? `${unitWord(form.type).Units} must be greater than 0.` : '';
             }
             case 'purchase_price_per_unit': {
                 const purchasePrice = parseFloat(value);
@@ -227,6 +227,7 @@ export default function InvestmentsPage() {
 
     const sellBank = sellTo === null ? undefined : banks.find(b => b.id === sellTo) ?? banks[0];
     const held = Number(activeInvestment?.units ?? 0);
+    const uw = unitWord(activeInvestment?.type);
     // Units are stored to 6 decimals.
     const sellUnits = sellForm ? Math.round(Number(sellForm.units) * 1e6) / 1e6 : 0;
 
@@ -240,8 +241,8 @@ export default function InvestmentsPage() {
         if (!activeInvestment || !sellForm) return;
         const price = parseFloat(sellForm.price);
         const errors: Record<string, string> = {};
-        if (!(sellUnits > 0)) errors.units = 'Units must be greater than 0.';
-        else if (sellUnits > held) errors.units = `You only have ${held} units.`;
+        if (!(sellUnits > 0)) errors.units = `${uw.Units} must be greater than 0.`;
+        else if (sellUnits > held) errors.units = `You only have ${held} ${unitWord(activeInvestment?.type).units}.`;
         if (!Number.isFinite(price) || price < 0) errors.price = 'Must be 0 or greater.';
         if (!sellForm.date) errors.date = 'Date is required.';
         else if (sellForm.date > today()) errors.date = 'Date cannot be in the future.';
@@ -360,7 +361,7 @@ export default function InvestmentsPage() {
     const renderHolding = (inv: Investment) => {
         const open = () => openInvestment(inv);
         const gainColor = inv.unrealized_gain >= 0 ? 'var(--color-inc-text)' : 'var(--color-exp-text)';
-        const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} units`, `bought at ${fmtUnit(Number(inv.purchase_price_per_unit))}`].filter(Boolean).join(' · ');
+        const meta1 = [inv.ticker_or_folio, `${Number(inv.units)} ${unitWord(inv.type).units}`, `bought at ${fmtUnit(Number(inv.purchase_price_per_unit))}`].filter(Boolean).join(' · ');
         const updated = inv.price_source === 'mfapi' ? updatedLabel(inv.last_price_updated_at, now) : null;
         return (
             <div key={inv.id} role="button" tabIndex={0} className="pressable" onClick={open} onKeyDown={onKeyActivate(open)} style={rowSt}>
@@ -536,7 +537,7 @@ export default function InvestmentsPage() {
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>
-                            <label htmlFor="inv-units" style={labelSt}>Units</label>
+                            <label htmlFor="inv-units" style={labelSt}>{unitWord(form.type).Units}</label>
                             <input id="inv-units" type="number" min="0" step="any" style={inputSt} value={form.units} onChange={e => handleFieldChange('units', e.target.value)} onBlur={() => handleFieldBlur('units')} placeholder="e.g. 10" />
                             {formErrors.units && <p style={errSt}>{formErrors.units}</p>}
                         </div>
@@ -547,7 +548,7 @@ export default function InvestmentsPage() {
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>
-                            <label htmlFor="inv-buy" style={labelSt}>Purchase price per unit</label>
+                            <label htmlFor="inv-buy" style={labelSt}>Purchase price per {unitWord(form.type).unit}</label>
                             <input id="inv-buy" type="number" min="0" step="any" style={inputSt} value={form.purchase_price_per_unit}
                                 onChange={e => {
                                     const value = e.target.value;
@@ -589,7 +590,7 @@ export default function InvestmentsPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                         <Button type="button" variant="secondary" onClick={closeHolding}>Cancel</Button>
                         {sellForm
-                            ? <Button key="sell" type="submit" form="sell-form" isLoading={sellLoading}>{sellUnits > 0 ? `Sell ${sellUnits} unit${sellUnits === 1 ? '' : 's'}` : 'Sell units'}</Button>
+                            ? <Button key="sell" type="submit" form="sell-form" isLoading={sellLoading}>{sellUnits > 0 ? `Sell ${sellUnits} ${sellUnits === 1 ? uw.unit : uw.units}` : `Sell ${uw.units}`}</Button>
                             : <Button key="price" type="submit" form="update-price-form" isLoading={priceLoading}>Save price</Button>}
                     </div>
                 }
@@ -597,12 +598,12 @@ export default function InvestmentsPage() {
                 {sellForm ? (
                     <form id="sell-form" onSubmit={handleSell} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                         <div>
-                            <label htmlFor="sell-units" style={labelSt}>Units to sell (you have {held})</label>
+                            <label htmlFor="sell-units" style={labelSt}>{uw.Units} to sell (you have {held})</label>
                             <input id="sell-units" type="number" min="0" step="any" style={inputSt} value={sellForm.units} onChange={e => setSellField('units', e.target.value)} autoFocus />
                             {sellErrors.units && <p style={errSt}>{sellErrors.units}</p>}
                         </div>
                         <div>
-                            <label htmlFor="sell-price" style={labelSt}>Price per unit</label>
+                            <label htmlFor="sell-price" style={labelSt}>Price per {uw.unit}</label>
                             <input id="sell-price" type="number" min="0" step="any" style={inputSt} value={sellForm.price} onChange={e => setSellField('price', e.target.value)} />
                             {sellErrors.price && <p style={errSt}>{sellErrors.price}</p>}
                         </div>

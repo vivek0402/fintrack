@@ -293,7 +293,7 @@ router.post('/:id/sell', async (req, res) => {
             }
             if (soldUnits > Number(held.units)) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ error: `You only hold ${Number(held.units)} units.`, code: 'INSUFFICIENT_UNITS' });
+                return res.status(400).json({ error: `You only hold ${Number(held.units)} ${held.type === 'gold' ? 'grams' : 'units'}.`, code: 'INSUFFICIENT_UNITS' });
             }
             holding = (await client.query(
                 'UPDATE investments SET units = units - $1, updated_at = NOW() WHERE id = $2 RETURNING *',

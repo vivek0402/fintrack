@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { unitWord } from './utils';
 import { groupHoldings, largestHolding, liveCount, signedMoney, gainText, updatedLabel } from './investments';
 import type { Investment } from '@/types/investments';
 
@@ -100,5 +101,14 @@ describe('updatedLabel', () => {
         expect(updatedLabel(null, now)).toBeNull();
         expect(updatedLabel(undefined, now)).toBeNull();
         expect(updatedLabel('nope', now)).toBeNull();
+    });
+});
+
+describe('unitWord', () => {
+    it('gold is counted in grams, everything else in units', () => {
+        expect(unitWord('gold').units).toBe('grams');
+        expect(unitWord('gold').unit).toBe('gram');
+        expect(unitWord('stock').Units).toBe('Units');
+        expect(unitWord(undefined).unit).toBe('unit');
     });
 });

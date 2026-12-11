@@ -3,6 +3,13 @@ export function fmt(n: number, currency = 'INR'): string {
     return formatCurrency(Math.round(n), currency);
 }
 
+/** Gold is held and priced by the gram; everything else by the unit. */
+export function unitWord(type?: string) {
+    return type === 'gold'
+        ? { unit: 'gram', units: 'grams', Units: 'Grams' }
+        : { unit: 'unit', units: 'units', Units: 'Units' };
+}
+
 /** A unit price or small rupee amount: up to 4 decimals, trailing zeros trimmed (₹45.6789, ₹100). */
 export function fmtUnit(n: number): string {
     return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 4 })}`;

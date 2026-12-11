@@ -24,7 +24,7 @@ import { randomCategoryColor } from '@/lib/categoryColors';
 import { usesBankAccount, suggestAccount, rememberAccount } from '@/lib/accountMemory';
 import { haptics } from '@/lib/haptics';
 import { chipStyle as chipS, chipRow } from '@/lib/chipStyle';
-import { formatCurrency, fmtUnit } from '@/lib/utils';
+import { formatCurrency, fmtUnit, unitWord } from '@/lib/utils';
 import { ctaLabel as buildCtaLabel, canSubmit as canSubmitTx, topChoices, dateChoice, yesterdayOf, trimAmount } from '@/lib/addTx';
 import type { Transaction } from '@/types/finance';
 
@@ -1138,11 +1138,11 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                             <input type="number" min="0" step="any" style={field}
                                 value={form.investment.units}
                                 onChange={e => setForm(prev => ({ ...prev, investment: { ...prev.investment, units: e.target.value } }))}
-                                placeholder="Units" />
+                                placeholder={unitWord(form.investment.type).Units} />
                             <input type="number" min="0" step="any" style={field}
                                 value={form.investment.price_per_unit}
                                 onChange={e => setForm(prev => ({ ...prev, investment: { ...prev.investment, price_per_unit: e.target.value } }))}
-                                placeholder="Price / unit" />
+                                placeholder={`Price / ${unitWord(form.investment.type).unit}`} />
                         </div>
                         <input style={field}
                             value={form.investment.account_label}
@@ -1153,11 +1153,11 @@ export function TransactionModal({ isOpen, onClose, onSuccess, onOfflineSave, tr
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                                 {holdingGap !== 0 && (
                                     <p style={{ ...type.meta, margin: 0 }}>
-                                        Your amount is {fmtUnit(Math.abs(holdingGap))} {holdingGap > 0 ? 'more' : 'less'} than units × price. We&apos;ll record the cost as {fmtUnit(Number(form.amount) / Number(form.investment.units))} a unit, fees included.
+                                        Your amount is {fmtUnit(Math.abs(holdingGap))} {holdingGap > 0 ? 'more' : 'less'} than {unitWord(form.investment.type).units} × price. We&apos;ll record the cost as {fmtUnit(Number(form.amount) / Number(form.investment.units))} a {unitWord(form.investment.type).unit}, fees included.
                                     </p>
                                 )}
                                 <TextAction onClick={() => setForm(prev => ({ ...prev, amount: holdingTotal.toFixed(2) }))}>
-                                    Use units × price (₹{holdingTotal.toFixed(2)}) as amount
+                                    Use {unitWord(form.investment.type).units} × price (₹{holdingTotal.toFixed(2)}) as amount
                                 </TextAction>
                             </div>
                         )}
